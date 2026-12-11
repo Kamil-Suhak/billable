@@ -1,0 +1,25 @@
+meta {
+  name: Clock In
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/api/v1/clock-in
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{deviceToken}}
+}
+
+body:json {
+  {
+    "requestId": "req-clock-in-001",
+    "source": "web_dashboard",
+    "location": "remote",
+    "offsetMinutes": 0,
+    "targetMinutes": 480
+  }
+}

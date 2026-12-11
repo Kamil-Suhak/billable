@@ -1,0 +1,20 @@
+meta {
+  name: Get Events
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{baseUrl}}/api/v1/events?from=2026-10-01T00:00:00.000Z&to=2026-12-11T23:59:59.000Z
+  body: none
+  auth: bearer
+}
+
+params:query {
+  from: 2026-10-01T00:00:00.000Z
+  to: 2026-12-11T23:59:59.000Z
+}
+
+auth:bearer {
+  token: {{deviceToken}}
+}

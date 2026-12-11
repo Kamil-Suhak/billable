@@ -1,7 +1,7 @@
 meta {
-  name: Undo Last Clock Action
+  name: Undo Latest Event
   type: http
-  seq: 6
+  seq: 5
 }
 
 post {
@@ -16,7 +16,7 @@ auth:bearer {
 
 body:json {
   {
-    "requestId": "undo-{{$guid}}",
-    "eventId": "REPLACE_WITH_LATEST_EVENT_ID"
+    "requestId": "req-undo-001",
+    "eventId": "REPLACE_WITH_EVENT_ID"
   }
 }

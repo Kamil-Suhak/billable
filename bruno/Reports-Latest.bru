@@ -1,0 +1,15 @@
+meta {
+  name: Get Latest Automated Report
+  type: http
+  seq: 9
+}
+
+get {
+  url: {{baseUrl}}/api/v1/reports/latest
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{deviceToken}}
+}

@@ -1,0 +1,21 @@
+meta {
+  name: Update Shift Target
+  type: http
+  seq: 4
+}
+
+patch {
+  url: {{baseUrl}}/api/v1/shift/target
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{deviceToken}}
+}
+
+body:json {
+  {
+    "deltaMinutes": 30
+  }
+}

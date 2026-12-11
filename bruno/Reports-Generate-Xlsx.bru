@@ -1,0 +1,28 @@
+meta {
+  name: Generate Report (XLSX)
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/api/v1/reports/generate
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{deviceToken}}
+}
+
+body:json {
+  {
+    "format": "xlsx",
+    "startDate": "2026-10-01",
+    "endDate": "2026-10-31",
+    "preset": "full",
+    "options": {
+      "includeStats": true,
+      "includeSource": true
+    }
+  }
+}

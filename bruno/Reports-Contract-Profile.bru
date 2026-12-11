@@ -1,0 +1,15 @@
+meta {
+  name: Get Contract Profile
+  type: http
+  seq: 10
+}
+
+get {
+  url: {{baseUrl}}/api/v1/reports/contract-profile
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{deviceToken}}
+}
