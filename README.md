@@ -1,17 +1,17 @@
 # Work Hours Tracker
 
-Single-user work hours tracking system (`v1.3.2`) with a **Flutter** client (Android + Web + native Android home-screen widget) and a **Cloudflare Worker** API backed by **D1**, **R2**, and pure-TypeScript `.xlsx` / `.docx` OpenXML report generators.
+Personal single-user work hours tracker (`v1.3.2`) built with Flutter (Android, Web, and native Android home-screen widget) and a Cloudflare Worker API backed by D1 and R2. Generates monthly `.xlsx` timesheets and Polish contract `.docx` attendance reports in pure TypeScript with zero runtime npm dependencies.
 
-## Repository Layout
+## Layout
 
 - `app/` — Flutter client (`flutter_riverpod`, Android + Web)
-- `worker/` — Cloudflare Worker API, D1 migrations, R2 report generators, and Vitest suite
-- `bruno/` — Bruno API collection
-- `screenshots/` — App UI screenshots
+- `worker/` — Cloudflare Worker API, D1 migrations, R2 report generators, Vitest suite
+- `bruno/` — Bruno API collection (`local`, `staging`, and `production` environments covering `/api/v1/*`)
+- `screenshots/` — UI screenshots
 
-## Contract Profile Example
+## Contract Profile Schema
 
-Example schema for private R2 contract metadata (`templates/contract-profile.json`):
+Private R2 metadata (`templates/contract-profile.json`, never committed):
 
 ```json
 {
