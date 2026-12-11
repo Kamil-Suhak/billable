@@ -50,10 +50,19 @@ class _MockStatusNotifier extends AsyncNotifier<WorkStatus>
 class _MockShiftsNotifier extends AsyncNotifier<List<ShiftRecord>>
     implements ShiftsNotifier {
   @override
+  bool get isLoadingEarlier => false;
+
+  @override
+  DateTime? get oldestFetchedUtc => null;
+
+  @override
   Future<List<ShiftRecord>> build() async => [];
 
   @override
   Future<void> refresh() async {}
+
+  @override
+  Future<int> loadEarlierShifts() async => 0;
 }
 
 void main() {

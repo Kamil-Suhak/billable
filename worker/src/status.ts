@@ -45,31 +45,45 @@ export function warsawWallClockToUtc(
   minute = 0,
   second = 0
 ): Date {
-  const approxUtc = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: WARSAW_TZ,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  }).formatToParts(approxUtc);
+  const targetAsUtcMs = Date.UTC(year, month - 1, day, hour, minute, second);
 
-  const getPart = (type: string) => parseInt(parts.find((p) => p.type === type)?.value || '0', 10);
-  const warsawYear = getPart('year');
-  const warsawMonth = getPart('month');
-  const warsawDay = getPart('day');
-  let warsawHour = getPart('hour');
-  if (warsawHour === 24) warsawHour = 0;
-  const warsawMinute = getPart('minute');
-  const warsawSecond = getPart('second');
+  const getOffsetMsAt = (instant: Date): number => {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: WARSAW_TZ,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).formatToParts(instant);
 
-  const warsawAsUtc = Date.UTC(warsawYear, warsawMonth - 1, warsawDay, warsawHour, warsawMinute, warsawSecond);
-  const offsetMs = warsawAsUtc - approxUtc.getTime();
+    const getPart = (type: string) =>
+      parseInt(parts.find((p) => p.type === type)?.value || '0', 10);
+    const warsawYear = getPart('year');
+    const warsawMonth = getPart('month');
+    const warsawDay = getPart('day');
+    let warsawHour = getPart('hour');
+    if (warsawHour === 24) warsawHour = 0;
+    const warsawMinute = getPart('minute');
+    const warsawSecond = getPart('second');
 
-  return new Date(approxUtc.getTime() - offsetMs);
+    const warsawAsUtc = Date.UTC(
+      warsawYear,
+      warsawMonth - 1,
+      warsawDay,
+      warsawHour,
+      warsawMinute,
+      warsawSecond
+    );
+    return warsawAsUtc - instant.getTime();
+  };
+
+  // Two-pass offset resolution ensures exact conversion across DST transition hours.
+  const firstGuess = new Date(targetAsUtcMs - getOffsetMsAt(new Date(targetAsUtcMs)));
+  const refinedOffsetMs = getOffsetMsAt(firstGuess);
+  return new Date(targetAsUtcMs - refinedOffsetMs);
 }
 
 /**

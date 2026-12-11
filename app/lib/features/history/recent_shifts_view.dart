@@ -43,6 +43,7 @@ class _RecentShiftsViewState extends ConsumerState<RecentShiftsView> {
   ScrollController? _internalController;
   final Set<String> _expandedMonths = {};
   bool _initializedExpansion = false;
+  bool _loadingEarlier = false;
 
   ScrollController get _effectiveController =>
       widget.scrollController ?? (_internalController ??= ScrollController());
@@ -199,9 +200,48 @@ class _RecentShiftsViewState extends ConsumerState<RecentShiftsView> {
                 horizontal: 16,
                 vertical: 16,
               ),
-          itemCount: groups.length,
+          itemCount: groups.length + 1,
           separatorBuilder: (_, __) => const SizedBox(height: 16),
           itemBuilder: (context, index) {
+            if (index == groups.length) {
+              return Center(
+                child: TextButton.icon(
+                  key: const Key('load_earlier_shifts_button'),
+                  onPressed: _loadingEarlier
+                      ? null
+                      : () async {
+                          setState(() => _loadingEarlier = true);
+                          try {
+                            await ref
+                                .read(shiftsProvider.notifier)
+                                .loadEarlierShifts();
+                          } finally {
+                            if (mounted) {
+                              setState(() => _loadingEarlier = false);
+                            }
+                          }
+                        },
+                  icon: _loadingEarlier
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Color(0xFF94A3B8),
+                          ),
+                        )
+                      : const Icon(Icons.history, size: 16),
+                  label: Text(
+                    _loadingEarlier
+                        ? 'Loading earlier shifts...'
+                        : 'Load earlier shifts',
+                  ),
+                  style: TextButton.styleFrom(
+                    foregroundColor: const Color(0xFF94A3B8),
+                  ),
+                ),
+              );
+            }
             return _buildMonthGroup(context, groups[index]);
           },
         );
