@@ -1,6 +1,6 @@
 # Work Hours Tracker
 
-Personal single-user work hours tracker (`v1.3.2`) built with Flutter (Android, Web, and native Android home-screen widget) and a Cloudflare Worker API backed by D1 and R2. Generates monthly `.xlsx` timesheets and Polish contract `.docx` attendance reports in pure TypeScript with zero runtime npm dependencies.
+Personal single-user work hours tracker (`v1.3.3`) built with Flutter (Android, Web, and native Android home-screen widget) and a Cloudflare Worker API backed by D1 and R2. Generates monthly `.xlsx` timesheets and Polish contract `.docx` attendance reports in pure TypeScript with zero runtime npm dependencies.
 
 ## Layout
 

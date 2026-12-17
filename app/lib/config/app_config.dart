@@ -7,7 +7,7 @@ class AppConfig {
 
   // --- App Metadata ---
   static const String appName = 'Work Hours Tracker';
-  static const String appVersion = '1.3.2';
+  static const String appVersion = '1.3.3';
 
   // --- API Configuration ---
   /// Default base URL for API communication.
