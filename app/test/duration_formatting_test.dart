@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:work_hours_mobile/features/clock/clock_notifier.dart';
+import 'package:billable/features/clock/clock_notifier.dart';
 
 void main() {
   group('Duration Formatting', () {

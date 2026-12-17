@@ -133,7 +133,7 @@ class _ClockScreenState extends ConsumerState<ClockScreen>
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    'Work Hours Tracker',
+                    'Billable',
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
                   ),
@@ -149,7 +149,7 @@ class _ClockScreenState extends ConsumerState<ClockScreen>
                 ],
               )
             : const Text(
-                'Work Hours Tracker',
+                'Billable',
                 overflow: TextOverflow.ellipsis,
               ),
         centerTitle: true,

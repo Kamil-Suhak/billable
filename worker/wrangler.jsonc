@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "work-hours-api",
+  "name": "billable-api",
   "main": "src/index.ts",
   "compatibility_date": "2026-10-03",
   "compatibility_flags": ["nodejs_compat"],
@@ -33,7 +33,7 @@
   },
   "env": {
     "staging": {
-      "name": "work-hours-api-staging",
+      "name": "billable-api-staging",
       "vars": {
         "ALLOW_LOCALHOST_CORS": "true"
       },

@@ -9,19 +9,19 @@ void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(
     const ProviderScope(
-      child: WorkHoursApp(),
+      child: BillableApp(),
     ),
   );
 }
 
-class WorkHoursApp extends ConsumerStatefulWidget {
-  const WorkHoursApp({super.key});
+class BillableApp extends ConsumerStatefulWidget {
+  const BillableApp({super.key});
 
   @override
-  ConsumerState<WorkHoursApp> createState() => _WorkHoursAppState();
+  ConsumerState<BillableApp> createState() => _BillableAppState();
 }
 
-class _WorkHoursAppState extends ConsumerState<WorkHoursApp> with WidgetsBindingObserver {
+class _BillableAppState extends ConsumerState<BillableApp> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
@@ -46,7 +46,7 @@ class _WorkHoursAppState extends ConsumerState<WorkHoursApp> with WidgetsBinding
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Work Hours Tracker',
+      title: 'Billable',
       debugShowCheckedModeBanner: false,
       themeMode: ThemeMode.dark,
       theme: ThemeData(

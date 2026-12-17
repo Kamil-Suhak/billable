@@ -1,4 +1,4 @@
-package com.workhours.tracker.widget
+package com.billable.app.widget
 
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
@@ -14,7 +14,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.widget.RemoteViews
-import com.workhours.tracker.R
+import com.billable.app.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -46,19 +46,19 @@ import javax.crypto.spec.GCMParameterSpec
 class WorkHoursWidgetReceiver : AppWidgetProvider() {
 
     companion object {
-        const val ACTION_CLOCK_IN = "com.workhours.tracker.ACTION_CLOCK_IN"
-        const val ACTION_CLOCK_OUT = "com.workhours.tracker.ACTION_CLOCK_OUT"
-        const val ACTION_SYNC = "com.workhours.tracker.ACTION_SYNC"
-        const val PREFS_NAME = "work_hours_widget_prefs"
+        const val ACTION_CLOCK_IN = "com.billable.app.ACTION_CLOCK_IN"
+        const val ACTION_CLOCK_OUT = "com.billable.app.ACTION_CLOCK_OUT"
+        const val ACTION_SYNC = "com.billable.app.ACTION_SYNC"
+        const val PREFS_NAME = "billable_widget_prefs"
         const val KEY_API_URL = "api_base_url"
         const val KEY_TOKEN = "device_token"
         const val KEY_TOKEN_ENCRYPTED = "device_token_enc"
         const val KEY_HAPTICS = "vibrations_enabled"
         const val KEY_IS_CLOCKED_IN = "is_clocked_in"
         private const val KEY_INTERNAL_SECRET = "widget_internal_secret"
-        private const val EXTRA_INTERNAL_SECRET = "com.workhours.tracker.EXTRA_INTERNAL_SECRET"
+        private const val EXTRA_INTERNAL_SECRET = "com.billable.app.EXTRA_INTERNAL_SECRET"
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
-        private const val KEYSTORE_ALIAS = "work_hours_widget_token_key"
+        private const val KEYSTORE_ALIAS = "billable_widget_token_key"
         private const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"
         private const val GCM_TAG_LENGTH_BITS = 128
 

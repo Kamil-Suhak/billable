@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:work_hours_mobile/features/clock/widgets/clock_action_button.dart';
+import 'package:billable/features/clock/widgets/clock_action_button.dart';
 
 void main() {
   group('ClockActionButton Widget Tests', () {

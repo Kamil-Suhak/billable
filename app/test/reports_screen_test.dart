@@ -3,10 +3,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/intl.dart';
-import 'package:work_hours_mobile/api/api_client.dart';
-import 'package:work_hours_mobile/api/models.dart';
-import 'package:work_hours_mobile/features/clock/clock_notifier.dart';
-import 'package:work_hours_mobile/features/reports/reports_screen.dart';
+import 'package:billable/api/api_client.dart';
+import 'package:billable/api/models.dart';
+import 'package:billable/features/clock/clock_notifier.dart';
+import 'package:billable/features/reports/reports_screen.dart';
 
 class _MockApiClient extends ApiClient {
   _MockApiClient({this.contractMonthlyHours = 80, this.events = const []})
@@ -80,7 +80,7 @@ class _MockApiClient extends ApiClient {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  const channel = MethodChannel('com.workhours.tracker/widget_sync');
+  const channel = MethodChannel('com.billable.app/widget_sync');
   final List<MethodCall> channelCalls = [];
 
   setUp(() {
@@ -125,7 +125,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Work Hours Reports'), findsOneWidget);
+      expect(find.text('Billable Reports'), findsOneWidget);
 
       // Both Formal and Excel Report panels are visible simultaneously
       expect(find.text('FORMAL CONTRACT REPORT'), findsOneWidget);

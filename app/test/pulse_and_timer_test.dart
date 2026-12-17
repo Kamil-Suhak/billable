@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:work_hours_mobile/features/clock/widgets/current_shift_timer_card.dart';
-import 'package:work_hours_mobile/features/clock/widgets/cyber_orbit_badge.dart';
+import 'package:billable/features/clock/widgets/current_shift_timer_card.dart';
+import 'package:billable/features/clock/widgets/cyber_orbit_badge.dart';
 
 void main() {
   group('CyberOrbitBadge Tests', () {

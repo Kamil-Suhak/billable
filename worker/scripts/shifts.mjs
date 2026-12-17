@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Direct D1 shift management CLI for Work Hours Tracker.
+ * Direct D1 shift management CLI for Billable.
  *
  * Usage:
  *   node scripts/shifts.mjs list [--limit 20] [--staging|--local]
@@ -39,7 +39,7 @@ const WARSAW_PARTS_FORMATTER = new Intl.DateTimeFormat('en-CA', {
 });
 
 function printHelp() {
-  console.log(`Work Hours D1 Shift Helper (dry-run by default; pass --apply to write)
+  console.log(`Billable D1 Shift Helper (dry-run by default; pass --apply to write)
 
 Commands:
   list    List recent shifts and current work_state (read-only)

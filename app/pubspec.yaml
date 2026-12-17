@@ -1,5 +1,5 @@
-name: work_hours_mobile
-description: "Mobile client for Work Hours Tracker"
+name: billable
+description: "Mobile and web client for Billable"
 publish_to: "none"
 version: 1.3.3+18
 

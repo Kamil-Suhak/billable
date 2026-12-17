@@ -2,14 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:work_hours_mobile/api/models.dart';
-import 'package:work_hours_mobile/features/clock/clock_notifier.dart';
-import 'package:work_hours_mobile/features/clock/clock_screen.dart';
-import 'package:work_hours_mobile/features/clock/widgets/current_tracker_card.dart';
-import 'package:work_hours_mobile/features/clock/widgets/cyber_orbit_badge.dart';
-import 'package:work_hours_mobile/features/history/recent_shifts_view.dart';
-import 'package:work_hours_mobile/features/history/shift_model.dart';
-import 'package:work_hours_mobile/features/history/shifts_notifier.dart';
+import 'package:billable/api/models.dart';
+import 'package:billable/features/clock/clock_notifier.dart';
+import 'package:billable/features/clock/clock_screen.dart';
+import 'package:billable/features/clock/widgets/current_tracker_card.dart';
+import 'package:billable/features/clock/widgets/cyber_orbit_badge.dart';
+import 'package:billable/features/history/recent_shifts_view.dart';
+import 'package:billable/features/history/shift_model.dart';
+import 'package:billable/features/history/shifts_notifier.dart';
 
 class _MockStatusNotifier extends AsyncNotifier<WorkStatus>
     implements CurrentStatusNotifier {

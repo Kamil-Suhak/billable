@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:work_hours_mobile/config/app_config.dart';
-import 'package:work_hours_mobile/features/settings/settings_dialog.dart';
-import 'package:work_hours_mobile/features/settings/settings_notifier.dart';
+import 'package:billable/config/app_config.dart';
+import 'package:billable/features/settings/settings_dialog.dart';
+import 'package:billable/features/settings/settings_notifier.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

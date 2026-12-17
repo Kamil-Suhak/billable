@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:work_hours_mobile/features/clock/widgets/current_shift_timer_card.dart';
-import 'package:work_hours_mobile/features/clock/widgets/planned_shift_dialog.dart';
-import 'package:work_hours_mobile/features/clock/widgets/shift_target_dialog.dart';
-import 'package:work_hours_mobile/features/settings/settings_dialog.dart';
+import 'package:billable/features/clock/widgets/current_shift_timer_card.dart';
+import 'package:billable/features/clock/widgets/planned_shift_dialog.dart';
+import 'package:billable/features/clock/widgets/shift_target_dialog.dart';
+import 'package:billable/features/settings/settings_dialog.dart';
 
 void main() {
   group('Planned Shift & Progress Bar Tests', () {
@@ -278,7 +278,7 @@ void main() {
       await tester.tap(find.text('Staging'));
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('work-hours-api-staging'), findsOneWidget);
+      expect(find.textContaining('billable-api-staging'), findsOneWidget);
       expect(find.byKey(const Key('staging_web_link')), findsOneWidget);
       expect(find.text('Open Staging Web in Browser'), findsOneWidget);
 

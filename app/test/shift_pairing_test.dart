@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:work_hours_mobile/api/models.dart';
-import 'package:work_hours_mobile/features/history/shift_model.dart';
+import 'package:billable/api/models.dart';
+import 'package:billable/features/history/shift_model.dart';
 
 void main() {
   group('Shift Pairing Logic', () {

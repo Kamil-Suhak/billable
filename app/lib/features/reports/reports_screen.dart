@@ -444,7 +444,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
         backgroundColor: slateDark,
         elevation: 0,
         title: const Text(
-          'Work Hours Reports',
+          'Billable Reports',
           style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
         ),
       ),

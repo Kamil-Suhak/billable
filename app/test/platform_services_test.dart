@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:work_hours_mobile/api/models.dart';
-import 'package:work_hours_mobile/services/platform/platform_services.dart';
+import 'package:billable/api/models.dart';
+import 'package:billable/services/platform/platform_services.dart';
 
 class _FakeSecureStorageGateway implements SecureStorageGateway {
   final Map<String, String> _data = {};

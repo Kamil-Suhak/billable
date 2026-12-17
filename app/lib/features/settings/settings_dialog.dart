@@ -492,7 +492,7 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
                         key: const Key('android_version_badge'),
                         onTap: () => launchUrl(
                           Uri.parse(
-                              'https://github.com/Kamil-Suhak/work-hours-tracker/releases/latest'),
+                              'https://github.com/Kamil-Suhak/billable/releases/latest'),
                           mode: LaunchMode.externalApplication,
                         ),
                         borderRadius: BorderRadius.circular(8),
@@ -538,7 +538,7 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
                           const Text('GitHub', style: TextStyle(fontSize: 12)),
                       onPressed: () => launchUrl(
                         Uri.parse(
-                            'https://github.com/Kamil-Suhak/work-hours-tracker'),
+                            'https://github.com/Kamil-Suhak/billable'),
                         mode: LaunchMode.externalApplication,
                       ),
                     ),
@@ -551,7 +551,7 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
                             style: TextStyle(fontSize: 12)),
                         onPressed: () => launchUrl(
                           Uri.parse(
-                              'https://github.com/Kamil-Suhak/work-hours-tracker/releases/latest'),
+                              'https://github.com/Kamil-Suhak/billable/releases/latest'),
                           mode: LaunchMode.externalApplication,
                         ),
                       ),

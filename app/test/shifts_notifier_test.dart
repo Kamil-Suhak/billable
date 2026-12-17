@@ -1,9 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:work_hours_mobile/api/models.dart';
-import 'package:work_hours_mobile/features/clock/clock_notifier.dart';
-import 'package:work_hours_mobile/features/clock/time_tracking_repository.dart';
-import 'package:work_hours_mobile/features/history/shifts_notifier.dart';
+import 'package:billable/api/models.dart';
+import 'package:billable/features/clock/clock_notifier.dart';
+import 'package:billable/features/clock/time_tracking_repository.dart';
+import 'package:billable/features/history/shifts_notifier.dart';
 
 class _FakeHistoryRepository implements TimeTrackingRepository {
   final List<({DateTime from, DateTime to})> requestedRanges = [];

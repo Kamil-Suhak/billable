@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:work_hours_mobile/api/models.dart';
-import 'package:work_hours_mobile/features/history/recent_shifts_sheet.dart';
-import 'package:work_hours_mobile/features/history/shift_model.dart';
-import 'package:work_hours_mobile/features/history/shifts_notifier.dart';
+import 'package:billable/api/models.dart';
+import 'package:billable/features/history/recent_shifts_sheet.dart';
+import 'package:billable/features/history/shift_model.dart';
+import 'package:billable/features/history/shifts_notifier.dart';
 
 void main() {
   group('RecentShiftsSheet Tests', () {

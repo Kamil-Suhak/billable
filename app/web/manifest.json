@@ -1,6 +1,6 @@
 {
-    "name": "Work Hours Tracker",
-    "short_name": "Work Hours",
+    "name": "Billable",
+    "short_name": "Billable",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0F172A",

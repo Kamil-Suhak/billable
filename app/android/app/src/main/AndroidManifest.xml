@@ -6,7 +6,7 @@
     <uses-permission android:name="android.permission.USE_EXACT_ALARM"/>
 
     <application
-        android:label="Work Hours"
+        android:label="Billable"
         android:name="${applicationName}"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher">
@@ -46,8 +46,8 @@
             android:name=".ShiftReminderReceiver"
             android:exported="false">
             <intent-filter>
-                <action android:name="com.workhours.tracker.ACTION_SHIFT_REMINDER" />
-                <action android:name="com.workhours.tracker.ACTION_SHIFT_TARGET_REACHED" />
+                <action android:name="com.billable.app.ACTION_SHIFT_REMINDER" />
+                <action android:name="com.billable.app.ACTION_SHIFT_TARGET_REACHED" />
             </intent-filter>
         </receiver>
 

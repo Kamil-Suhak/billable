@@ -49,7 +49,7 @@ describe('Worker End-to-End Integration Suite', () => {
       headers['Content-Type'] = 'application/json';
     }
 
-    return new Request(`https://work-hours.local${path}`, {
+    return new Request(`https://billable.local${path}`, {
       method,
       headers,
       body: body ? JSON.stringify(body) : undefined,
@@ -1098,14 +1098,14 @@ describe('Worker End-to-End Integration Suite', () => {
       const sameOriginRes = await worker.fetch(
         createRequest('/api/v1/status', {
           headers: {
-            Origin: 'https://work-hours.local',
+            Origin: 'https://billable.local',
           },
         }),
         env
       );
 
       expect(sameOriginRes.status).toBe(200);
-      expect(sameOriginRes.headers.get('Access-Control-Allow-Origin')).toBe('https://work-hours.local');
+      expect(sameOriginRes.headers.get('Access-Control-Allow-Origin')).toBe('https://billable.local');
       expect(sameOriginRes.headers.get('Vary')).toContain('Origin');
       expect(sameOriginRes.headers.get('X-Content-Type-Options')).toBe('nosniff');
       expect(sameOriginRes.headers.get('Referrer-Policy')).toBe('strict-origin-when-cross-origin');
@@ -1193,7 +1193,7 @@ describe('Worker End-to-End Integration Suite', () => {
         } as any,
       };
 
-      const res = await worker.fetch(new Request('https://work-hours.local/index.html'), assetEnv);
+      const res = await worker.fetch(new Request('https://billable.local/index.html'), assetEnv);
 
       expect(res.status).toBe(200);
       expect(res.headers.get('Content-Type')).toBe('text/html; charset=utf-8');
@@ -1215,7 +1215,7 @@ describe('Worker End-to-End Integration Suite', () => {
       expect(new TextEncoder().encode(rawBody).byteLength).toBeGreaterThan(64 * 1024);
 
       const res = await worker.fetch(
-        new Request('https://work-hours.local/api/v1/clock-out', {
+        new Request('https://billable.local/api/v1/clock-out', {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${validToken}`,

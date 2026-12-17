@@ -1,4 +1,4 @@
-package com.workhours.tracker
+package com.billable.app
 
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
@@ -12,7 +12,7 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.annotation.NonNull
 import androidx.core.content.FileProvider
-import com.workhours.tracker.widget.WorkHoursWidgetReceiver
+import com.billable.app.widget.WorkHoursWidgetReceiver
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -28,8 +28,8 @@ import java.util.Date
 import java.util.Locale
 
 class MainActivity: FlutterActivity() {
-    private val CHANNEL = "com.workhours.tracker/widget_sync"
-    private val NOTIFICATION_CHANNEL = "com.workhours.tracker/notifications"
+    private val CHANNEL = "com.billable.app/widget_sync"
+    private val NOTIFICATION_CHANNEL = "com.billable.app/notifications"
 
     override fun configureFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)

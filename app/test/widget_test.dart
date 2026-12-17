@@ -6,12 +6,12 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:work_hours_mobile/api/api_client.dart';
-import 'package:work_hours_mobile/api/models.dart';
-import 'package:work_hours_mobile/features/clock/clock_notifier.dart';
-import 'package:work_hours_mobile/features/clock/clock_screen.dart';
-import 'package:work_hours_mobile/features/settings/settings_notifier.dart';
-import 'package:work_hours_mobile/features/settings/version_check_provider.dart';
+import 'package:billable/api/api_client.dart';
+import 'package:billable/api/models.dart';
+import 'package:billable/features/clock/clock_notifier.dart';
+import 'package:billable/features/clock/clock_screen.dart';
+import 'package:billable/features/settings/settings_notifier.dart';
+import 'package:billable/features/settings/version_check_provider.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -43,7 +43,7 @@ void main() {
 
       await tester.pumpAndSettle();
 
-      expect(find.text('Work Hours Tracker'), findsOneWidget);
+      expect(find.text('Billable'), findsOneWidget);
       expect(find.text('CLOCKED OUT'), findsOneWidget);
       expect(find.textContaining('4h 0m'), findsOneWidget);
 

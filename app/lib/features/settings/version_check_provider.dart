@@ -48,10 +48,10 @@ final versionCheckProvider =
   try {
     final response = await client.get(
       Uri.parse(
-          'https://api.github.com/repos/Kamil-Suhak/work-hours-tracker/releases/latest'),
+          'https://api.github.com/repos/Kamil-Suhak/billable/releases/latest'),
       headers: {
         'Accept': 'application/vnd.github.v3+json',
-        'User-Agent': 'WorkHoursTracker-App',
+        'User-Agent': 'Billable-App',
       },
     ).timeout(const Duration(seconds: 4));
 

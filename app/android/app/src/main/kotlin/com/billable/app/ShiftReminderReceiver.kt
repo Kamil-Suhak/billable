@@ -1,4 +1,4 @@
-package com.workhours.tracker
+package com.billable.app
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -8,7 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
-import com.workhours.tracker.widget.WorkHoursWidgetReceiver
+import com.billable.app.widget.WorkHoursWidgetReceiver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -24,8 +24,8 @@ class ShiftReminderReceiver : BroadcastReceiver() {
         const val CHANNEL_ID = "shift_reminders_channel"
         const val NOTIFICATION_ID = 1001
         const val TARGET_NOTIFICATION_ID = 1002
-        const val ACTION_REMINDER = "com.workhours.tracker.ACTION_SHIFT_REMINDER"
-        const val ACTION_TARGET_REACHED = "com.workhours.tracker.ACTION_SHIFT_TARGET_REACHED"
+        const val ACTION_REMINDER = "com.billable.app.ACTION_SHIFT_REMINDER"
+        const val ACTION_TARGET_REACHED = "com.billable.app.ACTION_SHIFT_TARGET_REACHED"
     }
 
     override fun onReceive(context: Context, intent: Intent) {

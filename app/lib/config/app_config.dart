@@ -6,7 +6,7 @@ class AppConfig {
   const AppConfig._();
 
   // --- App Metadata ---
-  static const String appName = 'Work Hours Tracker';
+  static const String appName = 'Billable';
   static const String appVersion = '1.3.3';
 
   // --- API Configuration ---
@@ -14,11 +14,11 @@ class AppConfig {
   /// Can be overridden at build-time using `--dart-define=API_BASE_URL=https://...`.
   static const String defaultApiBaseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'https://work-hours-api.kamilsuhak.workers.dev',
+    defaultValue: 'https://billable-api.kamilsuhak.workers.dev',
   );
   static const String stagingApiBaseUrl = String.fromEnvironment(
     'STAGING_API_BASE_URL',
-    defaultValue: 'https://work-hours-api-staging.kamilsuhak.workers.dev',
+    defaultValue: 'https://billable-api-staging.kamilsuhak.workers.dev',
   );
 
   // --- Secure Storage Keys ---
@@ -39,8 +39,8 @@ class AppConfig {
   static const String stagingVibrationsKey = 'staging_vibrations_enabled';
 
   // --- Platform Method Channels ---
-  static const String widgetSyncChannel = 'com.workhours.tracker/widget_sync';
-  static const String notificationChannel = 'com.workhours.tracker/notifications';
+  static const String widgetSyncChannel = 'com.billable.app/widget_sync';
+  static const String notificationChannel = 'com.billable.app/notifications';
 
   // --- Reports Configuration ---
   static const String defaultReportFilename = 'work-hours-report.xlsx';

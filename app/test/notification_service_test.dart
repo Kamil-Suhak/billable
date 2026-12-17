@@ -1,8 +1,8 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:work_hours_mobile/config/app_config.dart';
-import 'package:work_hours_mobile/services/platform/notification_service.dart';
+import 'package:billable/config/app_config.dart';
+import 'package:billable/services/platform/notification_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
