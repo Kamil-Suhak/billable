@@ -43,6 +43,17 @@ Future<({String baseUrl, String token})?> _loadActiveCredentials(
   return (baseUrl: baseUrl, token: token);
 }
 
+Future<void> _syncWidgetStatus({required bool isClockedIn}) async {
+  try {
+    await const MethodChannel(AppConfig.widgetSyncChannel).invokeMethod<bool>(
+      'syncWidgetStatus',
+      {'isClockedIn': isClockedIn},
+    );
+  } catch (e) {
+    debugPrint('billable live_updates bg widget sync error: $e');
+  }
+}
+
 /// Top-level background action handler invoked by `live_updates` in a headless
 /// Flutter engine when the user taps a non-`opensApp` Live Update button
 /// (`+30m` or `Clock out`) while the app is closed or backgrounded.
@@ -74,6 +85,7 @@ Future<void> billableLiveUpdateBackgroundHandler(
           );
         } else {
           await LiveUpdates.endAll();
+          await _syncWidgetStatus(isClockedIn: false);
         }
         return;
 
@@ -83,12 +95,7 @@ Future<void> billableLiveUpdateBackgroundHandler(
           source: 'android_widget',
         );
         await LiveUpdates.endAll();
-        try {
-          const MethodChannel(AppConfig.widgetSyncChannel).invokeMethod<bool>(
-            'syncWidgetStatus',
-            {'isClockedIn': false},
-          );
-        } catch (_) {}
+        await _syncWidgetStatus(isClockedIn: false);
         return;
 
       default:

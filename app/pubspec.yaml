@@ -8,6 +8,8 @@ environment:
   flutter: ">=3.50.0"
 
 dependencies:
+  billable_widget_bridge:
+    path: packages/billable_widget_bridge
   flutter:
     sdk: flutter
   flutter_riverpod: ^3.4.3

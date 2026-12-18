@@ -25,9 +25,6 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 class MainActivity: FlutterActivity() {
     private val CHANNEL = "com.billable.app/widget_sync"
@@ -99,15 +96,7 @@ class MainActivity: FlutterActivity() {
                 "syncWidgetStatus" -> {
                     val isClockedIn = call.argument<Boolean>("isClockedIn") ?: false
                     val syncTime = call.argument<String?>("syncTime")
-                        ?: SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-
-                    val prefs = applicationContext.getSharedPreferences(
-                        WorkHoursWidgetReceiver.PREFS_NAME,
-                        Context.MODE_PRIVATE
-                    )
-                    prefs.edit().putBoolean(WorkHoursWidgetReceiver.KEY_IS_CLOCKED_IN, isClockedIn).apply()
-
-                    WorkHoursWidgetReceiver.updateAllWidgets(applicationContext, isClockedIn, syncTime)
+                    WorkHoursWidgetReceiver.syncStatus(applicationContext, isClockedIn, syncTime)
                     result.success(true)
                 }
                 "openFloatingCard" -> {

@@ -1,7 +1,6 @@
 package com.billable.app.ui.overlay
 
 import android.app.Activity
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -78,6 +77,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.billable.app.BillableLiveUpdateSync
 import com.billable.app.MainActivity
 import com.billable.app.widget.WorkHoursWidgetReceiver
 import kotlinx.coroutines.Dispatchers
@@ -130,9 +130,6 @@ class FloatingCardActivity : ComponentActivity() {
         const val EXTRA_LOCATION = "com.billable.app.EXTRA_LOCATION"
         const val EXTRA_TODAY_SECONDS = "com.billable.app.EXTRA_TODAY_SECONDS"
 
-        private const val LIVE_UPDATE_NOTIFICATION_TAG = "live_updates/active_shift"
-        private const val LIVE_UPDATE_NOTIFICATION_ID = 0x4C55
-
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val httpClient = OkHttpClient.Builder()
             .connectTimeout(5, TimeUnit.SECONDS)
@@ -173,6 +170,7 @@ class FloatingCardActivity : ComponentActivity() {
     }
 
     private var initialSnapshotState by mutableStateOf<FloatingCardSnapshot?>(null)
+    private var launchNonce by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -194,12 +192,14 @@ class FloatingCardActivity : ComponentActivity() {
                 ),
             ) {
                 FloatingCardOverlayRoot(
+                    launchNonce = launchNonce,
                     initialSnapshot = initialSnapshotState,
                     onLoadStatus = ::fetchAuthoritativeStatus,
                     onClockIn = ::performClockIn,
                     onClockOut = ::performClockOut,
                     onAdjustTargetDelta = ::performTargetDelta,
                     onSetTargetMinutes = ::performSetTargetMinutes,
+                    onClearTarget = ::performClearTarget,
                     onOpenMainApp = ::openMainApp,
                     onDismissComplete = ::finishWithoutTransition,
                 )
@@ -213,6 +213,7 @@ class FloatingCardActivity : ComponentActivity() {
         parseSnapshotFromIntent(intent)?.let { parsed ->
             initialSnapshotState = parsed
         }
+        launchNonce++
     }
 
     private fun disableWindowTransitions() {
@@ -357,6 +358,9 @@ class FloatingCardActivity : ComponentActivity() {
     private suspend fun performSetTargetMinutes(targetMinutes: Int): Result<FloatingCardSnapshot> =
         patchShiftTarget(JSONObject().apply { put("targetMinutes", targetMinutes) })
 
+    private suspend fun performClearTarget(): Result<FloatingCardSnapshot> =
+        patchShiftTarget(JSONObject().apply { put("targetMinutes", JSONObject.NULL) })
+
     private suspend fun patchShiftTarget(payload: JSONObject): Result<FloatingCardSnapshot> =
         withContext(Dispatchers.IO) {
             val creds = readCredentials()
@@ -411,10 +415,13 @@ class FloatingCardActivity : ComponentActivity() {
         prefs.edit().putBoolean(WorkHoursWidgetReceiver.KEY_IS_CLOCKED_IN, snapshot.isClockedIn).apply()
         val syncTime = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
         WorkHoursWidgetReceiver.triggerHaptic(applicationContext)
-        if (!snapshot.isClockedIn) {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-            nm?.cancel(LIVE_UPDATE_NOTIFICATION_TAG, LIVE_UPDATE_NOTIFICATION_ID)
-        }
+        BillableLiveUpdateSync.sync(
+            context = applicationContext,
+            isClockedIn = snapshot.isClockedIn,
+            activeSinceMs = snapshot.activeSinceMs,
+            targetEndMs = snapshot.targetEndMs,
+            location = snapshot.location,
+        )
         withContext(Dispatchers.Main) {
             WorkHoursWidgetReceiver.updateAllWidgets(applicationContext, snapshot.isClockedIn, syncTime)
         }
@@ -441,12 +448,14 @@ private val Red600 = Color(0xFFDC2626)
 
 @Composable
 private fun FloatingCardOverlayRoot(
+    launchNonce: Int,
     initialSnapshot: FloatingCardSnapshot?,
     onLoadStatus: suspend () -> Result<FloatingCardSnapshot?>,
     onClockIn: suspend (location: String, targetMinutes: Int?) -> Result<FloatingCardSnapshot>,
     onClockOut: suspend () -> Result<FloatingCardSnapshot>,
     onAdjustTargetDelta: suspend (deltaMinutes: Int) -> Result<FloatingCardSnapshot>,
     onSetTargetMinutes: suspend (targetMinutes: Int) -> Result<FloatingCardSnapshot>,
+    onClearTarget: suspend () -> Result<FloatingCardSnapshot>,
     onOpenMainApp: () -> Unit,
     onDismissComplete: () -> Unit,
 ) {
@@ -480,8 +489,17 @@ private fun FloatingCardOverlayRoot(
 
     BackHandler(enabled = !isDismissing) { dismiss() }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(launchNonce) {
         visible = true
+        isDismissing = false
+        confirmingClockOut = false
+        val baseSnapshot = initialSnapshot
+            ?: (uiState as? OverlayUiState.Ready)?.snapshot
+            ?: FloatingCardSnapshot(isClockedIn = false)
+        uiState = OverlayUiState.Ready(
+            snapshot = baseSnapshot,
+            isSyncing = true,
+        )
         val result = onLoadStatus()
         result.fold(
             onSuccess = { loaded ->
@@ -582,6 +600,7 @@ private fun FloatingCardOverlayRoot(
                                 isClockedIn = snap.isClockedIn,
                                 locationLabel = formatLocationLabel(snap.location),
                                 showSpinner = showHeaderSpinner,
+                                onOpenMainApp = onOpenMainApp,
                                 onClose = ::dismiss,
                             )
 
@@ -623,6 +642,27 @@ private fun FloatingCardOverlayRoot(
                                         )
                                         scope.launch {
                                             onSetTargetMinutes(targetMinutes).fold(
+                                                onSuccess = { updated ->
+                                                    uiState = OverlayUiState.Ready(snapshot = updated)
+                                                },
+                                                onFailure = { err ->
+                                                    uiState = state.copy(
+                                                        mutatingAction = null,
+                                                        errorMessage = err.message ?: "Update failed",
+                                                    )
+                                                },
+                                            )
+                                        }
+                                    },
+                                    onClearTarget = {
+                                        if (state.mutatingAction != null) return@ClockedInSection
+                                        confirmingClockOut = false
+                                        uiState = state.copy(
+                                            mutatingAction = MutatingAction.Target,
+                                            errorMessage = null,
+                                        )
+                                        scope.launch {
+                                            onClearTarget().fold(
                                                 onSuccess = { updated ->
                                                     uiState = OverlayUiState.Ready(snapshot = updated)
                                                 },
@@ -716,39 +756,50 @@ private fun CardHeader(
     isClockedIn: Boolean,
     locationLabel: String?,
     showSpinner: Boolean,
+    onOpenMainApp: () -> Unit,
     onClose: () -> Unit,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (isClockedIn) {
-            PulsingActiveDot()
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(Slate500),
-            )
-        }
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-            text = "Billable",
-            color = Slate50,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
-        if (isClockedIn && locationLabel != null) {
+        Row(
+            modifier = Modifier
+                .offset(x = (-4).dp)
+                .clip(RoundedCornerShape(8.dp))
+                .semantics { contentDescription = "Open Billable" }
+                .clickable(role = Role.Button, onClick = onOpenMainApp)
+                .padding(horizontal = 4.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (isClockedIn) {
+                PulsingActiveDot()
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(Slate500),
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = " · $locationLabel",
-                color = Slate400,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
+                text = "Billable",
+                color = Slate50,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
             )
+            if (isClockedIn && locationLabel != null) {
+                Text(
+                    text = " · $locationLabel",
+                    color = Slate400,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
         }
         if (showSpinner) {
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(4.dp))
             CircularProgressIndicator(
                 modifier = Modifier.size(12.dp),
                 strokeWidth = 1.5.dp,
@@ -815,6 +866,7 @@ private fun ClockedInSection(
     confirmingClockOut: Boolean,
     onAdjustDelta: (Int) -> Unit,
     onSetTarget: (Int) -> Unit,
+    onClearTarget: () -> Unit,
     onClockOutTap: () -> Unit,
 ) {
     val activeSinceMs = snapshot.activeSinceMs
@@ -914,27 +966,26 @@ private fun ClockedInSection(
     Spacer(modifier = Modifier.height(12.dp))
 
     if (targetEndMs != null) {
-        val deltas = listOf(
-            -30 to "−30m",
-            15 to "+15m",
-            30 to "+30m",
-            60 to "+60m",
+        val items = listOf(
+            ActionStripItem("−30m") { onAdjustDelta(-30) },
+            ActionStripItem("+15m") { onAdjustDelta(15) },
+            ActionStripItem("+30m") { onAdjustDelta(30) },
+            ActionStripItem("+60m") { onAdjustDelta(60) },
+            ActionStripItem("Clear", isSubtle = true, onClick = onClearTarget),
         )
         ActionStrip(
-            items = deltas,
+            items = items,
             enabled = !isBusy,
-            onTap = onAdjustDelta,
         )
     } else {
-        val presets = listOf(
-            240 to "4h target",
-            360 to "6h target",
-            480 to "8h target",
+        val items = listOf(
+            ActionStripItem("4h target") { onSetTarget(240) },
+            ActionStripItem("6h target") { onSetTarget(360) },
+            ActionStripItem("8h target") { onSetTarget(480) },
         )
         ActionStrip(
-            items = presets,
+            items = items,
             enabled = !isBusy,
-            onTap = onSetTarget,
         )
     }
 
@@ -972,11 +1023,16 @@ private fun ClockedInSection(
     }
 }
 
+private data class ActionStripItem(
+    val label: String,
+    val isSubtle: Boolean = false,
+    val onClick: () -> Unit,
+)
+
 @Composable
 private fun ActionStrip(
-    items: List<Pair<Int, String>>,
+    items: List<ActionStripItem>,
     enabled: Boolean,
-    onTap: (Int) -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -986,7 +1042,7 @@ private fun ActionStrip(
             .background(Slate800),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        items.forEachIndexed { idx, (value, label) ->
+        items.forEachIndexed { idx, item ->
             if (idx > 0) {
                 Box(
                     modifier = Modifier
@@ -999,14 +1055,20 @@ private fun ActionStrip(
                 modifier = Modifier
                     .weight(1f)
                     .height(44.dp)
-                    .clickable(enabled = enabled) { onTap(value) },
+                    .clickable(enabled = enabled, onClick = item.onClick),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = label,
-                    color = if (enabled) Slate50 else Slate500,
-                    fontSize = 13.sp,
+                    text = item.label,
+                    color = when {
+                        !enabled -> Slate500
+                        item.isSubtle -> Slate400
+                        else -> Slate50
+                    },
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
         }
@@ -1155,6 +1217,7 @@ private fun SetupCardContent(
             isClockedIn = false,
             locationLabel = null,
             showSpinner = false,
+            onOpenMainApp = onOpenMainApp,
             onClose = onClose,
         )
         Spacer(modifier = Modifier.height(12.dp))

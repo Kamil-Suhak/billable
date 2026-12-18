@@ -14,6 +14,8 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.widget.RemoteViews
+import androidx.annotation.Keep
+import com.billable.app.BillableLiveUpdateSync
 import com.billable.app.R
 import com.billable.app.ui.overlay.FloatingCardActivity
 import kotlinx.coroutines.CoroutineScope
@@ -35,6 +37,7 @@ import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.text.SimpleDateFormat
+import java.time.Instant
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
@@ -203,6 +206,17 @@ class WorkHoursWidgetReceiver : AppWidgetProvider() {
                 }
             } catch (_: Exception) {}
         }
+        @Keep
+        @JvmStatic
+        fun syncStatus(context: Context, isClockedIn: Boolean, syncTime: String?) {
+            val appContext = context.applicationContext
+            val effectiveSyncTime = syncTime?.takeIf { it.isNotBlank() }
+                ?: SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+            val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit().putBoolean(KEY_IS_CLOCKED_IN, isClockedIn).commit()
+            updateAllWidgets(appContext, isClockedIn, effectiveSyncTime)
+        }
+
         fun updateAllWidgets(context: Context, isClockedIn: Boolean?, syncText: String) {
             val appWidgetManager = AppWidgetManager.getInstance(context)
             val ids = appWidgetManager.getAppWidgetIds(ComponentName(context, WorkHoursWidgetReceiver::class.java))
@@ -404,9 +418,34 @@ class WorkHoursWidgetReceiver : AppWidgetProvider() {
         prefs.edit().putBoolean(KEY_IS_CLOCKED_IN, isClockedIn).apply()
         val syncTime = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
 
+        val activeSinceMs = json.optString("activeSince", "").takeIf { it.isNotBlank() }?.let(::parseIsoMs)
+        val targetEndMs = json.optString("targetClockOutUtc", "").takeIf { it.isNotBlank() }?.let(::parseIsoMs)
+        val latest = json.optJSONObject("latestEvent")
+        val location = json.optString("activeLocation", "").takeIf { it.isNotBlank() }
+            ?: latest?.optString("location", "")?.takeIf {
+                it.isNotBlank() && isClockedIn && latest.optString("eventType") == "clock_in"
+            }
+        val targetProgress = if (json.has("targetProgress") && !json.isNull("targetProgress")) {
+            json.optDouble("targetProgress").takeIf { it.isFinite() }
+        } else {
+            null
+        }
+        BillableLiveUpdateSync.sync(
+            context = context.applicationContext,
+            isClockedIn = isClockedIn,
+            activeSinceMs = activeSinceMs,
+            targetEndMs = targetEndMs,
+            location = location,
+            targetProgress = targetProgress,
+        )
+
         withContext(Dispatchers.Main) {
             updateAllWidgets(context, isClockedIn, syncTime)
         }
+    }
+
+    private fun parseIsoMs(raw: String): Long? {
+        return runCatching { Instant.parse(raw.trim()).toEpochMilli() }.getOrNull()
     }
 
     private fun refreshStatusAsync(context: Context, pendingResult: PendingResult?) {

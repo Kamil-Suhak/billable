@@ -76,7 +76,7 @@
 
         <meta-data
             android:name="com.t_tech_app.live_updates.default_icon"
-            android:value="ic_stat_billable" />
+            android:resource="@drawable/ic_stat_billable" />
 
         <meta-data
             android:name="flutterEmbedding"

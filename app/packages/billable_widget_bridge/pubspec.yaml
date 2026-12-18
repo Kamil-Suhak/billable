@@ -1,0 +1,19 @@
+name: billable_widget_bridge
+description: Internal Android FlutterPlugin registering com.billable.app/widget_sync for headless background engines.
+version: 0.0.1
+publish_to: none
+
+environment:
+  sdk: ^3.14.0
+  flutter: ">=3.50.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: com.billable.widget_bridge
+        pluginClass: BillableWidgetBridgePlugin
