@@ -12,6 +12,46 @@ import { materializeAutoClockOutIfDue } from './clock';
 export const DEFAULT_MONTHLY_GOAL_HOURS = 80;
 export const NEAR_TARGET_THRESHOLD_SECONDS = 30 * 60;
 export const OVERTIME_SHIFT_THRESHOLD_SECONDS = 8 * 3600;
+export const DEFAULT_STREAM_MAX_EVENTS = 12;
+export const MAX_STREAM_EVENTS = 60;
+export const DEFAULT_STREAM_INTERVAL_MS = 5000;
+export const MIN_STREAM_INTERVAL_MS = 1000;
+export const MAX_STREAM_INTERVAL_MS = 30_000;
+
+export interface LiveStreamOptions {
+  /** Overrides the minimum interval floor (for deterministic fast unit tests). */
+  minIntervalMs?: number;
+}
+
+export function resolveLiveStreamParams(
+  url: URL,
+  options?: LiveStreamOptions
+): { maxEvents: number; intervalMs: number } {
+  const onceParam = url.searchParams.get('once');
+  const maxEventsParam = url.searchParams.get('maxEvents');
+  const intervalParam = url.searchParams.get('intervalMs');
+
+  let maxEvents = DEFAULT_STREAM_MAX_EVENTS;
+  if (onceParam === '1' || onceParam === 'true') {
+    maxEvents = 1;
+  } else if (maxEventsParam !== null) {
+    const parsed = parseInt(maxEventsParam, 10);
+    if (Number.isFinite(parsed) && parsed >= 1) {
+      maxEvents = Math.min(parsed, MAX_STREAM_EVENTS);
+    }
+  }
+
+  const minIntervalMs = options?.minIntervalMs ?? MIN_STREAM_INTERVAL_MS;
+  let intervalMs = DEFAULT_STREAM_INTERVAL_MS;
+  if (intervalParam !== null) {
+    const parsed = parseInt(intervalParam, 10);
+    if (Number.isFinite(parsed) && parsed >= 1) {
+      intervalMs = Math.min(MAX_STREAM_INTERVAL_MS, Math.max(minIntervalMs, parsed));
+    }
+  }
+
+  return { maxEvents, intervalMs };
+}
 
 export function computePaceStatus(params: {
   state: WorkState;
@@ -206,30 +246,11 @@ export async function createLiveStreamResponse(
   env: Env,
   userId: string,
   standardHeaders: Record<string, string>,
-  now?: Date
+  now?: Date,
+  options?: LiveStreamOptions
 ): Promise<Response> {
   const url = new URL(request.url);
-  const onceParam = url.searchParams.get('once');
-  const maxEventsParam = url.searchParams.get('maxEvents');
-  const intervalParam = url.searchParams.get('intervalMs');
-
-  let maxEvents = 1;
-  if (onceParam === '1' || onceParam === 'true') {
-    maxEvents = 1;
-  } else if (maxEventsParam !== null) {
-    const parsed = parseInt(maxEventsParam, 10);
-    if (Number.isFinite(parsed) && parsed >= 1) {
-      maxEvents = Math.min(parsed, 60);
-    }
-  }
-
-  let intervalMs = 5000;
-  if (intervalParam !== null) {
-    const parsed = parseInt(intervalParam, 10);
-    if (Number.isFinite(parsed) && parsed >= 10) {
-      intervalMs = Math.min(parsed, 30_000);
-    }
-  }
+  const { maxEvents, intervalMs } = resolveLiveStreamParams(url, options);
 
   const initialLive = await getLiveStatus(env.DB, env.REPORTS_BUCKET, userId, now ?? new Date());
   const encoder = new TextEncoder();

@@ -8,8 +8,12 @@ import {
   buildLiveEtag,
   computeLiveMetrics,
   computePaceStatus,
+  createLiveStreamResponse,
+  DEFAULT_STREAM_MAX_EVENTS,
   getLiveStatus,
   matchesIfNoneMatch,
+  MIN_STREAM_INTERVAL_MS,
+  resolveLiveStreamParams,
 } from '../src/live';
 import { MockD1Database } from './mock-d1';
 
@@ -392,10 +396,49 @@ describe('Billable 2.0 Live Status', () => {
       expect(parsed.version).toBe(1);
     });
 
+    it('defaults to 12 events without ?once=1 and enforces a 1000ms HTTP interval floor', async () => {
+      const defaultParams = resolveLiveStreamParams(
+        new URL('https://billable.local/api/v1/live/stream')
+      );
+      expect(defaultParams.maxEvents).toBe(DEFAULT_STREAM_MAX_EVENTS);
+      expect(defaultParams.maxEvents).toBe(12);
+      expect(defaultParams.intervalMs).toBe(5000);
+
+      const flooredParams = resolveLiveStreamParams(
+        new URL('https://billable.local/api/v1/live/stream?intervalMs=10&maxEvents=999')
+      );
+      expect(flooredParams.intervalMs).toBe(MIN_STREAM_INTERVAL_MS);
+      expect(flooredParams.intervalMs).toBe(1000);
+      expect(flooredParams.maxEvents).toBe(60);
+
+      const onceParams = resolveLiveStreamParams(
+        new URL('https://billable.local/api/v1/live/stream?once=1&maxEvents=10')
+      );
+      expect(onceParams.maxEvents).toBe(1);
+
+      // Verify default 12-event streaming end-to-end using internal test minIntervalMs override
+      const defaultStreamRes = await createLiveStreamResponse(
+        createRequest('/api/v1/live/stream?intervalMs=1'),
+        env,
+        DEFAULT_USER_ID,
+        {},
+        undefined,
+        { minIntervalMs: 1 }
+      );
+      expect(defaultStreamRes.status).toBe(200);
+      const defaultBody = await defaultStreamRes.text();
+      const defaultEvents = defaultBody.match(/event: status\n/g) ?? [];
+      expect(defaultEvents.length).toBe(12);
+    });
+
     it('supports bounded multi-event streaming and honors AbortSignal cleanly', async () => {
-      const res = await worker.fetch(
+      const res = await createLiveStreamResponse(
         createRequest('/api/v1/live/stream?maxEvents=2&intervalMs=15'),
-        env
+        env,
+        DEFAULT_USER_ID,
+        {},
+        undefined,
+        { minIntervalMs: 10 }
       );
       expect(res.status).toBe(200);
       const body = await res.text();
