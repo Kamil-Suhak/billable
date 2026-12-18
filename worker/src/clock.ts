@@ -23,6 +23,8 @@ const VALID_SOURCES = new Set<EventSource>([
   'flutter_app',
   'android_widget',
   'web_dashboard',
+  'desktop_widget',
+  'cli',
 ]);
 
 export const VALID_LOCATIONS = new Set<WorkLocation>(['remote', 'in-office']);
@@ -318,6 +320,7 @@ export async function handleClockIn(
       eventType: 'clock_in',
       occurredAtUtc: effectiveTimeIso,
       createdAtUtc: nowIso,
+      location: req.location ?? 'remote',
     },
   };
 
@@ -468,10 +471,10 @@ export async function handleClockOut(
 
     const latestRow = await db
       .prepare(
-        'SELECT id, event_type, occurred_at_utc, created_at_utc FROM events WHERE user_id = ? ORDER BY occurred_at_utc DESC, created_at_utc DESC, rowid DESC LIMIT 1'
+        'SELECT id, event_type, occurred_at_utc, created_at_utc, location FROM events WHERE user_id = ? ORDER BY occurred_at_utc DESC, created_at_utc DESC, rowid DESC LIMIT 1'
       )
       .bind(DEFAULT_USER_ID)
-      .first<Pick<EventRow, 'id' | 'event_type' | 'occurred_at_utc' | 'created_at_utc'>>();
+      .first<Pick<EventRow, 'id' | 'event_type' | 'occurred_at_utc' | 'created_at_utc' | 'location'>>();
 
     const response: CommandResponse = {
       state: 'clocked_out',
@@ -487,6 +490,7 @@ export async function handleClockOut(
             eventType: latestRow.event_type,
             occurredAtUtc: latestRow.occurred_at_utc,
             createdAtUtc: latestRow.created_at_utc,
+            location: latestRow.location ?? 'remote',
           }
         : undefined,
     };
@@ -551,6 +555,7 @@ export async function handleClockOut(
       eventType: 'clock_out',
       occurredAtUtc: effectiveTimeIso,
       createdAtUtc: nowIso,
+      location: req.location ?? 'remote',
     },
   };
 

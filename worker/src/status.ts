@@ -1,5 +1,12 @@
 import type { D1Database } from '@cloudflare/workers-types';
-import type { EventRow, EventType, StatusResponse, WorkState } from './types';
+import type {
+  EventRow,
+  EventType,
+  LatestEventInfo,
+  StatusResponse,
+  WorkLocation,
+  WorkState,
+} from './types';
 
 const WARSAW_TZ = 'Europe/Warsaw';
 
@@ -297,11 +304,16 @@ export async function calculateDurations(
   return { todaySeconds, monthSeconds };
 }
 
-export async function getStatus(
+export interface StatusSnapshot {
+  status: StatusResponse;
+  version: number;
+}
+
+export async function getStatusSnapshot(
   db: D1Database,
   userId: string,
   now: Date = new Date()
-): Promise<StatusResponse> {
+): Promise<StatusSnapshot> {
   const stateRow = await db
     .prepare(
       'SELECT user_id, state, active_since_utc, target_clock_out_utc, version, updated_at_utc FROM work_state WHERE user_id = ?'
@@ -320,6 +332,7 @@ export async function getStatus(
   const activeSince = stateRow?.active_since_utc ?? null;
   const targetClockOutUtc =
     currentState === 'clocked_in' ? (stateRow?.target_clock_out_utc ?? null) : null;
+  const version = stateRow?.version ?? 0;
 
   const { todaySeconds, monthSeconds } = await calculateDurations(
     db,
@@ -331,7 +344,7 @@ export async function getStatus(
 
   const latestEventRow = await db
     .prepare(
-      'SELECT id, event_type, occurred_at_utc, created_at_utc FROM events WHERE user_id = ? ORDER BY occurred_at_utc DESC, created_at_utc DESC, rowid DESC LIMIT 1'
+      'SELECT id, event_type, occurred_at_utc, created_at_utc, location FROM events WHERE user_id = ? ORDER BY occurred_at_utc DESC, created_at_utc DESC, rowid DESC LIMIT 1'
     )
     .bind(userId)
     .first<{
@@ -339,24 +352,54 @@ export async function getStatus(
       event_type: EventType;
       occurred_at_utc: string;
       created_at_utc: string;
+      location?: WorkLocation | null;
     }>();
 
-  const latestEvent = latestEventRow
+  const latestEvent: LatestEventInfo | null = latestEventRow
     ? {
         id: latestEventRow.id,
         eventType: latestEventRow.event_type,
         occurredAtUtc: latestEventRow.occurred_at_utc,
         createdAtUtc: latestEventRow.created_at_utc,
+        location: latestEventRow.location ?? 'remote',
       }
     : null;
 
+  let activeLocation: WorkLocation | null = null;
+  if (currentState === 'clocked_in') {
+    if (latestEventRow?.event_type === 'clock_in') {
+      activeLocation = latestEventRow.location ?? 'remote';
+    } else {
+      const latestClockInRow = await db
+        .prepare(
+          "SELECT location FROM events WHERE user_id = ? AND event_type = 'clock_in' ORDER BY occurred_at_utc DESC, created_at_utc DESC, rowid DESC LIMIT 1"
+        )
+        .bind(userId)
+        .first<{ location?: WorkLocation | null }>();
+      activeLocation = latestClockInRow?.location ?? 'remote';
+    }
+  }
+
   return {
-    state: currentState,
-    activeSince,
-    targetClockOutUtc,
-    serverTime: now.toISOString(),
-    todaySeconds,
-    monthSeconds,
-    latestEvent,
+    version,
+    status: {
+      state: currentState,
+      activeLocation,
+      activeSince,
+      targetClockOutUtc,
+      serverTime: now.toISOString(),
+      todaySeconds,
+      monthSeconds,
+      latestEvent,
+    },
   };
+}
+
+export async function getStatus(
+  db: D1Database,
+  userId: string,
+  now: Date = new Date()
+): Promise<StatusResponse> {
+  const { status } = await getStatusSnapshot(db, userId, now);
+  return status;
 }

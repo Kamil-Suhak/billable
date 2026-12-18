@@ -13,6 +13,12 @@ import {
   DEFAULT_USER_ID,
 } from './clock';
 import { getStatus } from './status';
+import {
+  buildLiveEtag,
+  createLiveStreamResponse,
+  getLiveStatus,
+  matchesIfNoneMatch,
+} from './live';
 import { handleGetEvents } from './events';
 import {
   validateReportRequest,
@@ -134,6 +140,63 @@ function matchAuthenticatedApiRoute(ctx: ApiRouteContext): AuthenticatedRouteHan
         })
       );
       return jsonResponse(status, 200, standardHeaders);
+    };
+  }
+
+  if (pathname === '/api/v1/live' && method === 'GET') {
+    return async (deviceId) => {
+      const live = await getLiveStatus(env.DB, env.REPORTS_BUCKET, DEFAULT_USER_ID);
+      const etag = buildLiveEtag(live);
+      const liveHeaders = { ...standardHeaders, ETag: etag };
+
+      if (matchesIfNoneMatch(request.headers.get('If-None-Match'), etag)) {
+        console.log(
+          JSON.stringify({
+            correlationId,
+            operation: 'live',
+            deviceId,
+            latencyMs: Date.now() - startTime,
+            result: 'not_modified',
+          })
+        );
+        return new Response(null, {
+          status: 304,
+          headers: liveHeaders,
+        });
+      }
+
+      console.log(
+        JSON.stringify({
+          correlationId,
+          operation: 'live',
+          deviceId,
+          state: live.state,
+          paceStatus: live.paceStatus,
+          latencyMs: Date.now() - startTime,
+          result: 'ok',
+        })
+      );
+      return jsonResponse(live, 200, liveHeaders);
+    };
+  }
+
+  if (pathname === '/api/v1/live/stream' && method === 'GET') {
+    return async (deviceId) => {
+      console.log(
+        JSON.stringify({
+          correlationId,
+          operation: 'live-stream',
+          deviceId,
+          latencyMs: Date.now() - startTime,
+          result: 'ok',
+        })
+      );
+      return await createLiveStreamResponse(
+        request,
+        env,
+        DEFAULT_USER_ID,
+        standardHeaders
+      );
     };
   }
 
@@ -439,9 +502,9 @@ export default {
       'Vary': 'Origin',
       'Cache-Control': 'no-store, no-cache, must-revalidate',
       'Access-Control-Allow-Methods': 'GET, POST, PATCH, OPTIONS',
-      'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Correlation-ID',
+      'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Correlation-ID, If-None-Match',
       'Access-Control-Expose-Headers':
-        'Content-Disposition, X-Total-Hours, X-Total-Shifts, X-Correlation-ID',
+        'Content-Disposition, X-Total-Hours, X-Total-Shifts, X-Correlation-ID, ETag',
     };
 
     if (allowedOrigin) {

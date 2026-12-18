@@ -4,7 +4,9 @@ export type EventSource =
   | 'flutter_app'
   | 'android_widget'
   | 'admin_manual'
-  | 'web_dashboard';
+  | 'web_dashboard'
+  | 'desktop_widget'
+  | 'cli';
 
 export type EventType = 'clock_in' | 'clock_out';
 
@@ -70,7 +72,10 @@ export interface LatestEventInfo {
   eventType: EventType;
   occurredAtUtc: string;
   createdAtUtc?: string;
+  location?: WorkLocation;
 }
+
+export type PaceStatus = 'idle' | 'on_track' | 'near_target' | 'overtime';
 
 export interface CommandResponse {
   state: WorkState;
@@ -85,12 +90,31 @@ export interface CommandResponse {
 
 export interface StatusResponse {
   state: WorkState;
+  activeLocation: WorkLocation | null;
   activeSince: string | null;
   targetClockOutUtc: string | null;
   serverTime: string;
   todaySeconds: number;
   monthSeconds: number;
   latestEvent?: LatestEventInfo | null;
+}
+
+export interface LiveStatusResponse {
+  state: WorkState;
+  activeLocation: WorkLocation | null;
+  activeSince: string | null;
+  targetClockOutUtc: string | null;
+  serverTime: string;
+  version: number;
+  elapsedSeconds: number;
+  remainingTargetSeconds: number | null;
+  targetProgress: number | null;
+  todaySeconds: number;
+  monthSeconds: number;
+  monthlyGoalHours: number;
+  monthProgress: number;
+  paceStatus: PaceStatus;
+  latestEvent: LatestEventInfo | null;
 }
 
 export type UpdateTargetRequestBody =
