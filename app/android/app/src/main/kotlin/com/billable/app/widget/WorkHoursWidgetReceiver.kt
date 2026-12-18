@@ -15,6 +15,7 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.widget.RemoteViews
 import com.billable.app.R
+import com.billable.app.ui.overlay.FloatingCardActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -275,6 +276,11 @@ class WorkHoursWidgetReceiver : AppWidgetProvider() {
                 context, 103, syncIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             views.setOnClickPendingIntent(R.id.btn_sync, syncPending)
+
+            // Direct PendingIntent.getActivity to FloatingCardActivity (zero trampoline)
+            val floatingCardPending = FloatingCardActivity.createPendingIntent(context, requestCode = 201)
+            views.setOnClickPendingIntent(R.id.widget_title, floatingCardPending)
+            views.setOnClickPendingIntent(R.id.widget_status, floatingCardPending)
 
             appWidgetManager.updateAppWidget(appWidgetId, views)
         }

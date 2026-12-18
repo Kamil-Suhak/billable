@@ -12,6 +12,8 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.annotation.NonNull
 import androidx.core.content.FileProvider
+import com.billable.app.ui.overlay.FloatingCardActivity
+import com.billable.app.ui.overlay.FloatingCardSnapshot
 import com.billable.app.widget.WorkHoursWidgetReceiver
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -107,6 +109,27 @@ class MainActivity: FlutterActivity() {
 
                     WorkHoursWidgetReceiver.updateAllWidgets(applicationContext, isClockedIn, syncTime)
                     result.success(true)
+                }
+                "openFloatingCard" -> {
+                    try {
+                        val isClockedInArg = call.argument<Boolean>("isClockedIn")
+                        val snapshot = if (isClockedInArg != null) {
+                            FloatingCardSnapshot(
+                                isClockedIn = isClockedInArg,
+                                activeSinceMs = call.argument<Number>("activeSinceMs")?.toLong(),
+                                targetEndMs = call.argument<Number>("targetEndMs")?.toLong(),
+                                location = call.argument<String>("location"),
+                                todaySeconds = call.argument<Number>("todaySeconds")?.toInt() ?: 0,
+                            )
+                        } else {
+                            null
+                        }
+                        val launchIntent = FloatingCardActivity.createLaunchIntent(this, snapshot)
+                        startActivity(launchIntent)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("OPEN_OVERLAY_FAILED", e.localizedMessage, null)
+                    }
                 }
                 "saveAndOpenReport" -> {
                     val bytes = call.argument<ByteArray>("bytes")
