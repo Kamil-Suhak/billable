@@ -662,6 +662,21 @@ def cmd_clock_in(
         payload=payload,
         transport=transport,
     )
+    if (
+        status_code == 400
+        and args.source in ("desktop_widget", "cli")
+        and isinstance(parsed, dict)
+        and "source" in str(parsed.get("error", {}).get("message", "")).lower()
+    ):
+        payload = {**payload, "requestId": str(uuid.uuid4()), "source": "web_dashboard"}
+        status_code, parsed = api_request(
+            method="POST",
+            api_url=config["apiUrl"],
+            path="/api/v1/clock-in",
+            token=config["token"],
+            payload=payload,
+            transport=transport,
+        )
     if status_code != 200:
         raise extract_api_error(status_code, parsed)
 
@@ -701,6 +716,21 @@ def cmd_clock_out(
         payload=payload,
         transport=transport,
     )
+    if (
+        status_code == 400
+        and args.source in ("desktop_widget", "cli")
+        and isinstance(parsed, dict)
+        and "source" in str(parsed.get("error", {}).get("message", "")).lower()
+    ):
+        payload = {**payload, "requestId": str(uuid.uuid4()), "source": "web_dashboard"}
+        status_code, parsed = api_request(
+            method="POST",
+            api_url=config["apiUrl"],
+            path="/api/v1/clock-out",
+            token=config["token"],
+            payload=payload,
+            transport=transport,
+        )
     if status_code != 200:
         raise extract_api_error(status_code, parsed)
 
