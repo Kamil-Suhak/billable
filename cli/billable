@@ -1,0 +1,822 @@
+#!/usr/bin/env python3
+"""Billable 2.0 zero-dependency CLI for live status, clock actions, and desktop widgets."""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import json
+import os
+import re
+import stat
+import sys
+import urllib.error
+import urllib.request
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable
+
+DEFAULT_API_URL = "https://billable-api.kamilsuhak.workers.dev"
+DEFAULT_MONTHLY_HOURS = 80
+DEFAULT_TIMEOUT_SECONDS = 4.0
+VALID_SOURCES = ("cli", "desktop_widget")
+NEAR_TARGET_THRESHOLD_SECONDS = 30 * 60
+OVERTIME_SHIFT_THRESHOLD_SECONDS = 8 * 3600
+
+
+class CliError(Exception):
+    """Typed domain error for CLI validation, config, or API failures."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "CLI_ERROR",
+        status_code: int | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.message = message
+        self.code = code
+        self.status_code = status_code
+
+
+def get_config_path() -> Path:
+    override = os.environ.get("BILLABLE_CONFIG_PATH")
+    if override:
+        return Path(override).expanduser()
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    base = Path(xdg).expanduser() if xdg else Path.home() / ".config"
+    return base / "billable" / "config.json"
+
+
+def load_config(config_path: Path | None = None) -> dict[str, Any]:
+    path = config_path or get_config_path()
+    data: dict[str, Any] = {}
+    if path.exists():
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                data = raw
+        except (OSError, json.JSONDecodeError) as exc:
+            raise CliError(f"Failed to read config at {path}: {exc}", code="CONFIG_ERROR") from exc
+
+    api_url = (
+        os.environ.get("BILLABLE_API_URL")
+        or data.get("apiUrl")
+        or DEFAULT_API_URL
+    )
+    api_url = str(api_url).strip().rstrip("/") or DEFAULT_API_URL
+
+    token_raw = os.environ.get("BILLABLE_TOKEN")
+    if token_raw is None:
+        token_raw = data.get("token")
+    token = str(token_raw).strip() if token_raw else ""
+
+    monthly_hours = data.get("monthlyHours")
+    if isinstance(monthly_hours, (int, float)) and monthly_hours > 0:
+        monthly_goal: float | None = float(monthly_hours)
+    else:
+        monthly_goal = None
+
+    return {
+        "apiUrl": api_url,
+        "token": token,
+        "monthlyHours": monthly_goal,
+        "configPath": str(path),
+    }
+
+
+def save_config(updates: dict[str, Any], config_path: Path | None = None) -> Path:
+    path = config_path or get_config_path()
+    existing: dict[str, Any] = {}
+    if path.exists():
+        try:
+            parsed = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(parsed, dict):
+                existing = parsed
+        except (OSError, json.JSONDecodeError):
+            existing = {}
+
+    merged = {**existing, **updates}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(path.parent, 0o700)
+    except OSError:
+        pass
+
+    tmp_path = path.with_suffix(".json.tmp")
+    fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(merged, handle, indent=2)
+            handle.write("\n")
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+    os.chmod(tmp_path, 0o600)
+    os.replace(tmp_path, path)
+    os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
+    return path
+
+
+def mask_token(token: str) -> str:
+    if not token:
+        return "(not set)"
+    if len(token) <= 8:
+        return "*" * len(token)
+    return f"{token[:4]}…{token[-4:]}"
+
+
+def parse_iso_utc(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    normalized = value.replace("Z", "+00:00")
+    try:
+        dt = datetime.fromisoformat(normalized)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def normalize_live_payload(
+    payload: dict[str, Any],
+    *,
+    api_url: str,
+    fallback_monthly_hours: float | None = None,
+) -> dict[str, Any]:
+    """Ensures both /api/v1/live and /api/v1/status responses share one consistent live schema."""
+    state = str(payload.get("state") or "clocked_out")
+    active_since = payload.get("activeSince")
+    target_clock_out = payload.get("targetClockOutUtc")
+    server_time = payload.get("serverTime") or datetime.now(timezone.utc).isoformat()
+    today_seconds = int(payload.get("todaySeconds") or 0)
+    month_seconds = int(payload.get("monthSeconds") or 0)
+    latest_event = payload.get("latestEvent")
+
+    active_location = payload.get("activeLocation")
+    if state == "clocked_in" and active_location is None:
+        if isinstance(latest_event, dict) and latest_event.get("eventType") == "clock_in":
+            active_location = latest_event.get("location") or "remote"
+        else:
+            active_location = "remote"
+    elif state != "clocked_in":
+        active_location = None
+
+    raw_goal = payload.get("monthlyGoalHours")
+    if isinstance(raw_goal, (int, float)) and raw_goal > 0:
+        monthly_goal_hours = raw_goal
+    elif fallback_monthly_hours is not None and fallback_monthly_hours > 0:
+        monthly_goal_hours = (
+            int(fallback_monthly_hours)
+            if float(fallback_monthly_hours).is_integer()
+            else float(fallback_monthly_hours)
+        )
+    else:
+        monthly_goal_hours = DEFAULT_MONTHLY_HOURS
+
+    now_dt = parse_iso_utc(server_time) or datetime.now(timezone.utc)
+    start_dt = parse_iso_utc(active_since)
+    target_dt = parse_iso_utc(target_clock_out)
+
+    if "elapsedSeconds" in payload and payload["elapsedSeconds"] is not None:
+        elapsed_seconds = max(0, int(payload["elapsedSeconds"]))
+    elif state == "clocked_in" and start_dt is not None:
+        elapsed_seconds = max(0, int((now_dt - start_dt).total_seconds()))
+    else:
+        elapsed_seconds = 0
+
+    if "remainingTargetSeconds" in payload:
+        remaining_raw = payload["remainingTargetSeconds"]
+        remaining_target_seconds = (
+            max(0, int(remaining_raw)) if remaining_raw is not None else None
+        )
+    elif state == "clocked_in" and target_dt is not None:
+        remaining_target_seconds = max(0, int((target_dt - now_dt).total_seconds()))
+    else:
+        remaining_target_seconds = None
+
+    if "targetProgress" in payload:
+        target_progress = payload["targetProgress"]
+    elif state == "clocked_in" and start_dt is not None and target_dt is not None:
+        planned = int((target_dt - start_dt).total_seconds())
+        target_progress = (
+            round(min(1.0, max(0.0, elapsed_seconds / planned)), 4)
+            if planned > 0
+            else 1.0
+        )
+    else:
+        target_progress = None
+
+    if "monthProgress" in payload and payload["monthProgress"] is not None:
+        month_progress = float(payload["monthProgress"])
+    else:
+        goal_seconds = float(monthly_goal_hours) * 3600.0
+        month_progress = (
+            round(min(1.0, max(0.0, month_seconds / goal_seconds)), 4)
+            if goal_seconds > 0
+            else 0.0
+        )
+
+    pace_status = payload.get("paceStatus")
+    if pace_status is None:
+        if state != "clocked_in":
+            pace_status = "idle"
+        elif month_seconds > float(monthly_goal_hours) * 3600.0 or (
+            remaining_target_seconds is None
+            and elapsed_seconds > OVERTIME_SHIFT_THRESHOLD_SECONDS
+        ):
+            pace_status = "overtime"
+        elif (
+            remaining_target_seconds is not None
+            and remaining_target_seconds <= NEAR_TARGET_THRESHOLD_SECONDS
+        ):
+            pace_status = "near_target"
+        else:
+            pace_status = "on_track"
+
+    version = int(payload.get("version") or 0)
+
+    return {
+        "configured": True,
+        "offline": False,
+        "apiUrl": api_url,
+        "state": state,
+        "activeLocation": active_location,
+        "activeSince": active_since,
+        "targetClockOutUtc": target_clock_out,
+        "serverTime": server_time,
+        "version": version,
+        "elapsedSeconds": elapsed_seconds,
+        "remainingTargetSeconds": remaining_target_seconds,
+        "targetProgress": target_progress,
+        "todaySeconds": today_seconds,
+        "monthSeconds": month_seconds,
+        "monthlyGoalHours": monthly_goal_hours,
+        "monthProgress": month_progress,
+        "paceStatus": pace_status,
+        "latestEvent": latest_event,
+    }
+
+
+TransportFn = Callable[[str, str, dict[str, str], bytes | None, float], tuple[int, str]]
+
+
+def default_transport(
+    method: str,
+    url: str,
+    headers: dict[str, str],
+    body: bytes | None,
+    timeout: float,
+) -> tuple[int, str]:
+    req = urllib.request.Request(url, data=body, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            status = getattr(resp, "status", resp.getcode())
+            text = resp.read().decode("utf-8", errors="replace")
+            return int(status), text
+    except urllib.error.HTTPError as exc:
+        text = exc.read().decode("utf-8", errors="replace")
+        return int(exc.code), text
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        reason = getattr(exc, "reason", exc)
+        raise CliError(f"Network error: {reason}", code="NETWORK_ERROR") from exc
+
+
+def api_request(
+    *,
+    method: str,
+    api_url: str,
+    path: str,
+    token: str,
+    payload: dict[str, Any] | None = None,
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    transport: TransportFn = default_transport,
+) -> tuple[int, dict[str, Any]]:
+    url = f"{api_url.rstrip('/')}{path}"
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/json",
+        "User-Agent": "billable-cli/2.0",
+    }
+    body_bytes: bytes | None = None
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+        body_bytes = json.dumps(payload).encode("utf-8")
+
+    status_code, raw_text = transport(method, url, headers, body_bytes, timeout)
+    parsed: dict[str, Any] = {}
+    if raw_text.strip():
+        try:
+            decoded = json.loads(raw_text)
+            if isinstance(decoded, dict):
+                parsed = decoded
+        except json.JSONDecodeError:
+            parsed = {"raw": raw_text}
+
+    return status_code, parsed
+
+
+def extract_api_error(status_code: int, parsed: dict[str, Any]) -> CliError:
+    err = parsed.get("error")
+    if isinstance(err, dict):
+        code = str(err.get("code") or f"HTTP_{status_code}")
+        message = str(err.get("message") or f"HTTP {status_code}")
+        return CliError(message, code=code, status_code=status_code)
+    return CliError(f"Server returned HTTP {status_code}", code=f"HTTP_{status_code}", status_code=status_code)
+
+
+def fetch_live_status(
+    config: dict[str, Any],
+    *,
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    transport: TransportFn = default_transport,
+) -> dict[str, Any]:
+    api_url = config["apiUrl"]
+    token = config["token"]
+
+    status_code, parsed = api_request(
+        method="GET",
+        api_url=api_url,
+        path="/api/v1/live",
+        token=token,
+        timeout=timeout,
+        transport=transport,
+    )
+
+    if status_code == 404:
+        status_code, parsed = api_request(
+            method="GET",
+            api_url=api_url,
+            path="/api/v1/status",
+            token=token,
+            timeout=timeout,
+            transport=transport,
+        )
+
+    if status_code != 200:
+        raise extract_api_error(status_code, parsed)
+
+    return normalize_live_payload(
+        parsed,
+        api_url=api_url,
+        fallback_monthly_hours=config.get("monthlyHours"),
+    )
+
+
+def format_hm(total_seconds: int) -> str:
+    if total_seconds <= 0:
+        return "0h 0m"
+    hours = total_seconds // 3600
+    minutes = (total_seconds % 3600) // 60
+    return f"{hours}h {minutes}m"
+
+
+def format_hms(total_seconds: int) -> str:
+    sec = max(0, int(total_seconds))
+    hours = sec // 3600
+    minutes = (sec % 3600) // 60
+    rem = sec % 60
+    return f"{hours:02d}:{minutes:02d}:{rem:02d}"
+
+
+def render_progress_bar(fraction: float, width: int = 20) -> str:
+    clamped = min(1.0, max(0.0, fraction))
+    filled = int(round(clamped * width))
+    return "█" * filled + "░" * (width - filled)
+
+
+def format_status_human(live: dict[str, Any], *, use_color: bool = True) -> str:
+    c_reset = "\033[0m" if use_color else ""
+    c_bold = "\033[1m" if use_color else ""
+    c_dim = "\033[2m" if use_color else ""
+    c_green = "\033[32m" if use_color else ""
+    c_yellow = "\033[33m" if use_color else ""
+    c_gray = "\033[90m" if use_color else ""
+
+    is_in = live.get("state") == "clocked_in"
+    pace = str(live.get("paceStatus") or "idle")
+
+    if not is_in:
+        dot_color = c_gray
+        state_label = "CLOCKED OUT"
+    elif pace in ("overtime", "near_target"):
+        dot_color = c_yellow
+        state_label = "CLOCKED IN"
+    else:
+        dot_color = c_green
+        state_label = "CLOCKED IN"
+
+    loc = live.get("activeLocation")
+    loc_label = "In-Office" if loc == "in-office" else ("Remote" if loc == "remote" else "")
+    loc_suffix = f" · {loc_label}" if is_in and loc_label else ""
+
+    lines = [f"{dot_color}●{c_reset} {c_bold}{state_label}{c_reset}{loc_suffix}"]
+
+    if is_in:
+        elapsed_str = format_hms(int(live.get("elapsedSeconds") or 0))
+        target_rem = live.get("remainingTargetSeconds")
+        if target_rem is not None:
+            target_pct = int(round(float(live.get("targetProgress") or 0.0) * 100))
+            lines.append(
+                f"  Shift   {c_bold}{elapsed_str}{c_reset}  "
+                f"{c_dim}(rem {format_hm(int(target_rem))} · {target_pct}%){c_reset}"
+            )
+        else:
+            lines.append(f"  Shift   {c_bold}{elapsed_str}{c_reset}")
+
+    today_str = format_hm(int(live.get("todaySeconds") or 0))
+    month_sec = int(live.get("monthSeconds") or 0)
+    goal_h = float(live.get("monthlyGoalHours") or DEFAULT_MONTHLY_HOURS)
+    worked_h = month_sec / 3600.0
+    month_pct = int(round((worked_h / goal_h) * 100)) if goal_h > 0 else 0
+    goal_str = f"{int(goal_h)}h" if goal_h.is_integer() else f"{goal_h:.1f}h"
+    bar = render_progress_bar(float(live.get("monthProgress") or 0.0), width=16)
+
+    lines.append(f"  Today   {today_str}")
+    lines.append(
+        f"  Month   {worked_h:.1f} / {goal_str}  {dot_color}{bar}{c_reset} {month_pct}%"
+    )
+    return "\n".join(lines)
+
+
+def parse_extend_spec(spec: str) -> dict[str, Any]:
+    raw = spec.strip().lower()
+    if raw == "clear":
+        return {"targetMinutes": None}
+    if re.fullmatch(r"[+-]?\d+", raw):
+        delta = int(raw)
+        if delta == 0:
+            raise CliError("Delta minutes must be non-zero.", code="INVALID_DELTA")
+        return {"deltaMinutes": delta}
+    raise CliError(
+        "Invalid extend argument. Expected +<minutes>, -<minutes>, or 'clear'.",
+        code="INVALID_DELTA",
+    )
+
+
+def normalize_extend_argv(argv: list[str]) -> list[str]:
+    """Allow `billable extend -15` without argparse treating `-15` as an unknown flag."""
+    if not argv or argv[0] != "extend":
+        return argv
+    out = ["extend"]
+    for token in argv[1:]:
+        if re.fullmatch(r"-\d+", token):
+            out.append(f"NEG:{token}")
+        else:
+            out.append(token)
+    return out
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="billable",
+        description="Billable 2.0 CLI — live status, clock actions, and target control.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_status = sub.add_parser("status", help="Show live clock status and monthly pace.")
+    p_status.add_argument("--json", action="store_true", help="Output machine-readable JSON.")
+
+    p_in = sub.add_parser("in", help="Clock in.")
+    loc_group = p_in.add_mutually_exclusive_group()
+    loc_group.add_argument("--remote", action="store_true", help="Clock in remotely (default).")
+    loc_group.add_argument("--office", action="store_true", help="Clock in at the office.")
+    p_in.add_argument("--target", type=int, default=None, help="Planned shift target in minutes.")
+    p_in.add_argument("--offset", type=int, default=None, help="Minute offset (-120..120).")
+    p_in.add_argument("--source", choices=VALID_SOURCES, default="cli", help="Event source tag.")
+    p_in.add_argument("--json", action="store_true", help="Output machine-readable JSON.")
+
+    p_out = sub.add_parser("out", help="Clock out.")
+    p_out.add_argument("--offset", type=int, default=None, help="Minute offset (-120..120).")
+    p_out.add_argument("--source", choices=VALID_SOURCES, default="cli", help="Event source tag.")
+    p_out.add_argument("--json", action="store_true", help="Output machine-readable JSON.")
+
+    p_extend = sub.add_parser("extend", help="Adjust or clear active shift target.")
+    p_extend.add_argument("adjustment", help="Delta minutes (e.g. +30, -15) or 'clear'.")
+    p_extend.add_argument("--json", action="store_true", help="Output machine-readable JSON.")
+
+    p_cfg = sub.add_parser("config", help="Inspect or update Billable CLI configuration.")
+    cfg_sub = p_cfg.add_subparsers(dest="config_command", required=True)
+
+    p_cfg_show = cfg_sub.add_parser("show", help="Display current configuration (token masked).")
+    p_cfg_show.add_argument("--json", action="store_true", help="Output machine-readable JSON.")
+
+    p_cfg_url = cfg_sub.add_parser("set-url", help="Set the Billable Worker API base URL.")
+    p_cfg_url.add_argument("url", help="Base URL (https://...)")
+
+    cfg_sub.add_parser("set-token", help="Set device bearer token via hidden prompt.")
+
+    return parser
+
+
+def _print_json(data: dict[str, Any], stream: Any = None) -> None:
+    target = stream or sys.stdout
+    target.write(json.dumps(data, ensure_ascii=False) + "\n")
+
+
+def _use_color(stream: Any) -> bool:
+    if os.environ.get("NO_COLOR"):
+        return False
+    return bool(getattr(stream, "isatty", lambda: False)())
+
+
+def cmd_status(
+    args: argparse.Namespace,
+    *,
+    config_path: Path | None,
+    transport: TransportFn,
+    stdout: Any,
+    stderr: Any,
+) -> int:
+    try:
+        config = load_config(config_path)
+    except CliError as exc:
+        if args.json:
+            _print_json({"configured": False, "offline": True, "error": exc.message}, stdout)
+            return 0
+        stderr.write(f"Error: {exc.message}\n")
+        return 1
+
+    if not config["token"]:
+        if args.json:
+            _print_json(
+                {
+                    "configured": False,
+                    "state": "unconfigured",
+                    "apiUrl": config["apiUrl"],
+                },
+                stdout,
+            )
+            return 0
+        stderr.write(
+            "Billable CLI is not configured (no device token).\n"
+            "Run: billable config set-token\n"
+        )
+        return 1
+
+    try:
+        live = fetch_live_status(config, transport=transport)
+    except CliError as exc:
+        if args.json:
+            _print_json(
+                {
+                    "configured": True,
+                    "offline": True,
+                    "error": exc.message,
+                },
+                stdout,
+            )
+            return 0
+        stderr.write(f"Error: {exc.message}\n")
+        return 1
+
+    if args.json:
+        _print_json(live, stdout)
+    else:
+        stdout.write(format_status_human(live, use_color=_use_color(stdout)) + "\n")
+    return 0
+
+
+def cmd_clock_in(
+    args: argparse.Namespace,
+    *,
+    config_path: Path | None,
+    transport: TransportFn,
+    stdout: Any,
+    stderr: Any,
+) -> int:
+    config = load_config(config_path)
+    if not config["token"]:
+        raise CliError("No device token configured. Run 'billable config set-token'.", code="UNCONFIGURED")
+
+    location = "in-office" if args.office else "remote"
+    payload: dict[str, Any] = {
+        "requestId": str(uuid.uuid4()),
+        "source": args.source,
+        "location": location,
+    }
+    if args.offset is not None:
+        payload["offsetMinutes"] = args.offset
+    if args.target is not None:
+        payload["targetMinutes"] = args.target
+
+    status_code, parsed = api_request(
+        method="POST",
+        api_url=config["apiUrl"],
+        path="/api/v1/clock-in",
+        token=config["token"],
+        payload=payload,
+        transport=transport,
+    )
+    if status_code != 200:
+        raise extract_api_error(status_code, parsed)
+
+    if args.json:
+        _print_json({"ok": True, **parsed}, stdout)
+    else:
+        loc_label = "In-Office" if location == "in-office" else "Remote"
+        verb = "Clocked in" if parsed.get("changed", True) else "Already clocked in"
+        stdout.write(f"{verb} ({loc_label}).\n")
+    return 0
+
+
+def cmd_clock_out(
+    args: argparse.Namespace,
+    *,
+    config_path: Path | None,
+    transport: TransportFn,
+    stdout: Any,
+    stderr: Any,
+) -> int:
+    config = load_config(config_path)
+    if not config["token"]:
+        raise CliError("No device token configured. Run 'billable config set-token'.", code="UNCONFIGURED")
+
+    payload: dict[str, Any] = {
+        "requestId": str(uuid.uuid4()),
+        "source": args.source,
+    }
+    if args.offset is not None:
+        payload["offsetMinutes"] = args.offset
+
+    status_code, parsed = api_request(
+        method="POST",
+        api_url=config["apiUrl"],
+        path="/api/v1/clock-out",
+        token=config["token"],
+        payload=payload,
+        transport=transport,
+    )
+    if status_code != 200:
+        raise extract_api_error(status_code, parsed)
+
+    if args.json:
+        _print_json({"ok": True, **parsed}, stdout)
+    else:
+        verb = "Clocked out" if parsed.get("changed", True) else "Already clocked out"
+        today_str = format_hm(int(parsed.get("todaySeconds") or 0))
+        stdout.write(f"{verb}. Today: {today_str}.\n")
+    return 0
+
+
+def cmd_extend(
+    args: argparse.Namespace,
+    *,
+    config_path: Path | None,
+    transport: TransportFn,
+    stdout: Any,
+    stderr: Any,
+) -> int:
+    config = load_config(config_path)
+    if not config["token"]:
+        raise CliError("No device token configured. Run 'billable config set-token'.", code="UNCONFIGURED")
+
+    raw_adj = str(args.adjustment)
+    if raw_adj.startswith("NEG:"):
+        raw_adj = raw_adj[4:]
+    payload = parse_extend_spec(raw_adj)
+
+    status_code, parsed = api_request(
+        method="PATCH",
+        api_url=config["apiUrl"],
+        path="/api/v1/shift/target",
+        token=config["token"],
+        payload=payload,
+        transport=transport,
+    )
+    if status_code != 200:
+        raise extract_api_error(status_code, parsed)
+
+    if args.json:
+        _print_json({"ok": True, **parsed}, stdout)
+    else:
+        target = parsed.get("targetClockOutUtc")
+        if target:
+            stdout.write(f"Shift target updated: {target}\n")
+        else:
+            stdout.write("Shift target cleared.\n")
+    return 0
+
+
+def cmd_config(
+    args: argparse.Namespace,
+    *,
+    config_path: Path | None,
+    stdout: Any,
+    stderr: Any,
+    token_prompt: Callable[[str], str] = getpass.getpass,
+) -> int:
+    if args.config_command == "show":
+        config = load_config(config_path)
+        view = {
+            "configPath": config["configPath"],
+            "apiUrl": config["apiUrl"],
+            "configured": bool(config["token"]),
+            "token": mask_token(config["token"]),
+            **({"monthlyHours": config["monthlyHours"]} if config["monthlyHours"] else {}),
+        }
+        if args.json:
+            _print_json(view, stdout)
+        else:
+            stdout.write(f"Config: {view['configPath']}\n")
+            stdout.write(f"API URL: {view['apiUrl']}\n")
+            stdout.write(f"Token:   {view['token']}\n")
+            if config["monthlyHours"]:
+                stdout.write(f"Goal:    {config['monthlyHours']:g}h\n")
+        return 0
+
+    if args.config_command == "set-url":
+        url = args.url.strip().rstrip("/")
+        if not (url.startswith("https://") or url.startswith("http://")):
+            raise CliError("URL must start with https:// or http://", code="INVALID_URL")
+        path = save_config({"apiUrl": url}, config_path)
+        stdout.write(f"Saved API URL to {path}\n")
+        return 0
+
+    if args.config_command == "set-token":
+        token = token_prompt("Billable device token: ").strip()
+        if not token:
+            raise CliError("Device token cannot be empty.", code="INVALID_TOKEN")
+        path = save_config({"token": token}, config_path)
+        stdout.write(f"Saved device token ({mask_token(token)}) to {path} (0600)\n")
+        return 0
+
+    raise CliError("Unknown config subcommand.", code="INVALID_COMMAND")
+
+
+def main(
+    argv: list[str] | None = None,
+    *,
+    config_path: Path | None = None,
+    transport: TransportFn = default_transport,
+    stdout: Any = None,
+    stderr: Any = None,
+    token_prompt: Callable[[str], str] = getpass.getpass,
+) -> int:
+    out = stdout or sys.stdout
+    err = stderr or sys.stderr
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    parser = build_parser()
+    args = parser.parse_args(normalize_extend_argv(raw_argv))
+
+    if args.command == "status":
+        return cmd_status(
+            args,
+            config_path=config_path,
+            transport=transport,
+            stdout=out,
+            stderr=err,
+        )
+
+    try:
+        if args.command == "in":
+            return cmd_clock_in(
+                args,
+                config_path=config_path,
+                transport=transport,
+                stdout=out,
+                stderr=err,
+            )
+        if args.command == "out":
+            return cmd_clock_out(
+                args,
+                config_path=config_path,
+                transport=transport,
+                stdout=out,
+                stderr=err,
+            )
+        if args.command == "extend":
+            return cmd_extend(
+                args,
+                config_path=config_path,
+                transport=transport,
+                stdout=out,
+                stderr=err,
+            )
+        if args.command == "config":
+            return cmd_config(
+                args,
+                config_path=config_path,
+                stdout=out,
+                stderr=err,
+                token_prompt=token_prompt,
+            )
+    except CliError as exc:
+        if getattr(args, "json", False):
+            _print_json({"ok": False, "code": exc.code, "error": exc.message}, out)
+        else:
+            err.write(f"Error: {exc.message}\n")
+        return 1
+
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
