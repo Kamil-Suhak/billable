@@ -32,13 +32,22 @@ jobs:
       - run: npm run typecheck
       - run: npm test
 
+  cli:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -m unittest discover -s cli -p 'test_*.py' -v
+
   flutter:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: "3.47.9"
+          flutter-version: "3.50.1"
           channel: stable
           cache: true
       - working-directory: app
