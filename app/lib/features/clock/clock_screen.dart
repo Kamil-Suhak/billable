@@ -38,6 +38,7 @@ class _ClockScreenState extends ConsumerState<ClockScreen>
   bool _isRefreshingTargetReached = false;
   bool _isDesktopShiftsExpanded = false;
   String? _lastReminderSignature;
+  String? _lastLiveUpdateSignature;
   Future<void> _reminderSyncQueue = Future<void>.value();
 
   Future<void> _enqueueReminderOp(Future<void> Function() op) {
@@ -51,6 +52,61 @@ class _ClockScreenState extends ConsumerState<ClockScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _configureLiveSyncTimer();
+    _initLiveUpdates();
+  }
+
+  void _initLiveUpdates() {
+    final liveUpdates = ref.read(liveUpdateServiceProvider);
+    unawaited(
+      liveUpdates.initialize(
+        onForegroundAction: _handleLiveUpdateAction,
+        onTap: _handleLiveUpdateTap,
+      ),
+    );
+    final initialStatus = ref.read(currentStatusProvider).value;
+    if (initialStatus != null) {
+      _syncLiveUpdateIfNeeded(initialStatus);
+    }
+  }
+
+  void _handleLiveUpdateAction(String actionId) {
+    if (!mounted) return;
+    switch (actionId) {
+      case liveUpdateActionAdd30m:
+        unawaited(_applyTargetUpdate(deltaMinutes: 30));
+        break;
+      case liveUpdateActionDetails:
+        final currentStatus = ref.read(currentStatusProvider).value;
+        unawaited(
+          ref
+              .read(liveUpdateServiceProvider)
+              .openFloatingCard(status: currentStatus),
+        );
+        break;
+      case liveUpdateActionClockOut:
+        unawaited(_handleClockOut());
+        break;
+    }
+  }
+
+  void _handleLiveUpdateTap(String route) {
+    if (!mounted) return;
+    if (route == liveUpdateFloatingCardRoute) {
+      final currentStatus = ref.read(currentStatusProvider).value;
+      unawaited(
+        ref
+            .read(liveUpdateServiceProvider)
+            .openFloatingCard(status: currentStatus),
+      );
+    }
+  }
+
+  void _syncLiveUpdateIfNeeded(WorkStatus status) {
+    final sig =
+        '${status.isClockedIn}|${status.activeSince?.toUtc().toIso8601String()}|${status.targetClockOutUtc?.toUtc().toIso8601String()}|${status.activeLocationLabel}';
+    if (_lastLiveUpdateSignature == sig) return;
+    _lastLiveUpdateSignature = sig;
+    unawaited(ref.read(liveUpdateServiceProvider).syncStatus(status));
   }
 
   void _configureLiveSyncTimer() {
@@ -130,6 +186,7 @@ class _ClockScreenState extends ConsumerState<ClockScreen>
         );
       } else if (next.hasValue && !next.isLoading) {
         _syncReminderIfNeeded(next.value!);
+        _syncLiveUpdateIfNeeded(next.value!);
       }
     });
 
@@ -543,6 +600,7 @@ class _ClockScreenState extends ConsumerState<ClockScreen>
   Future<void> _handleClockOut({int? offsetMinutes}) async {
     _triggerHapticIfEnabled();
     _lastReminderSignature = null;
+    _lastLiveUpdateSignature = null;
     await _enqueueReminderOp(
       () async {
         final notifications = ref.read(notificationServiceProvider);
@@ -555,6 +613,7 @@ class _ClockScreenState extends ConsumerState<ClockScreen>
         );
     final statusAsync = ref.read(currentStatusProvider);
     if (!statusAsync.hasError) {
+      unawaited(ref.read(liveUpdateServiceProvider).endActiveShift());
       ref.read(shiftsProvider.notifier).refresh();
     }
   }

@@ -2,11 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'features/clock/clock_notifier.dart';
 import 'features/clock/clock_screen.dart';
-
 import 'features/history/shift_notes_storage.dart';
+import 'services/platform/platform_services.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await registerLiveUpdateBackgroundHandler();
   runApp(
     const ProviderScope(
       child: BillableApp(),

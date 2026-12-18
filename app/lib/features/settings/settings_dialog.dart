@@ -26,12 +26,14 @@ class SettingsDialog extends ConsumerStatefulWidget {
   ConsumerState<SettingsDialog> createState() => _SettingsDialogState();
 }
 
-class _SettingsDialogState extends ConsumerState<SettingsDialog> {
+class _SettingsDialogState extends ConsumerState<SettingsDialog>
+    with WidgetsBindingObserver {
   final _formKey = GlobalKey<FormState>();
   late final TextEditingController _tokenController;
   bool _obscureToken = true;
   bool _isSaving = false;
   String _environment = 'production';
+  Future<LiveUpdatePromotionState>? _liveUpdatePromotionFuture;
 
   String _prodToken = '';
   int _prodReminderMinutes = 0;
@@ -64,6 +66,7 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     final settingsAsync = ref.read(settingsProvider);
     final settings = settingsAsync.value;
 
@@ -84,6 +87,24 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
         _environment == 'staging' ? _stagingToken : _prodToken;
 
     _tokenController = TextEditingController(text: initialToken);
+    _refreshLiveUpdatePromotion();
+  }
+
+  void _refreshLiveUpdatePromotion() {
+    final liveUpdates = ref.read(liveUpdateServiceProvider);
+    if (liveUpdates.isSupportedPlatform) {
+      _liveUpdatePromotionFuture = liveUpdates.getPromotionState();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      final liveUpdates = ref.read(liveUpdateServiceProvider);
+      if (liveUpdates.isSupportedPlatform) {
+        setState(_refreshLiveUpdatePromotion);
+      }
+    }
   }
 
   void _switchEnvironment(String targetEnv) {
@@ -104,6 +125,7 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _tokenController.dispose();
     super.dispose();
   }
@@ -471,6 +493,10 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
                   ),
                 ),
                 const Divider(height: 24, color: Color(0xFF334155)),
+                if (ref.watch(liveUpdateServiceProvider).isSupportedPlatform) ...[
+                  _buildLiveUpdatesSection(context),
+                  const SizedBox(height: 12),
+                ],
                 if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) ...[
                   Consumer(
                     builder: (context, ref, _) {
@@ -584,6 +610,115 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
                   ),
                 )
               : const Text('Save & Sync'),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildLiveUpdatesSection(BuildContext context) {
+    final liveUpdates = ref.read(liveUpdateServiceProvider);
+    final future =
+        _liveUpdatePromotionFuture ?? liveUpdates.getPromotionState();
+
+    return Column(
+      key: const Key('live_updates_settings_section'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        FutureBuilder<LiveUpdatePromotionState>(
+          future: future,
+          builder: (context, snapshot) {
+            final isChecking =
+                snapshot.connectionState == ConnectionState.waiting &&
+                    !snapshot.hasData;
+            final promoted = snapshot.data?.effectivePromoted ?? false;
+            final statusColor = isChecking
+                ? const Color(0xFF94A3B8)
+                : (promoted
+                    ? const Color(0xFF10B981)
+                    : const Color(0xFFFBBF24));
+            final statusText = isChecking
+                ? 'Checking'
+                : (promoted ? 'Promoted' : 'Not promoted');
+
+            return Row(
+              children: [
+                const Text(
+                  'Live Updates',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFFF8FAFC),
+                  ),
+                ),
+                const Spacer(),
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: statusColor,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  statusText,
+                  key: const Key('live_updates_promotion_status'),
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: statusColor,
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            TextButton(
+              key: const Key('live_updates_open_settings_button'),
+              style: TextButton.styleFrom(
+                foregroundColor: const Color(0xFFE2E8F0),
+                backgroundColor: const Color(0xFF0F172A),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                minimumSize: const Size(0, 44),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+              onPressed: _isSaving ? null : () => liveUpdates.openSettings(),
+              child: const Text(
+                'Notification Settings',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+              ),
+            ),
+            TextButton(
+              key: const Key('live_updates_preview_card_button'),
+              style: TextButton.styleFrom(
+                foregroundColor: const Color(0xFFCBD5E1),
+                backgroundColor: const Color(0xFF0F172A),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                minimumSize: const Size(0, 44),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+              onPressed: _isSaving
+                  ? null
+                  : () => liveUpdates.openFloatingCard(
+                        status: ref.read(currentStatusProvider).value,
+                      ),
+              child: const Text(
+                'Preview Floating Card',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+              ),
+            ),
+          ],
         ),
       ],
     );
