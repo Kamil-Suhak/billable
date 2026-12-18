@@ -91,6 +91,21 @@ class ApiClient {
     _handleError(response);
   }
 
+  Future<WorkStatus> getLiveStatus() async {
+    final uri = Uri.parse('$baseUrl/api/v1/live');
+    final headers = await _buildHeaders();
+    final response =
+        await _httpClient.get(uri, headers: headers).timeout(requestTimeout);
+
+    if (response.statusCode == 200) {
+      return WorkStatus.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+    }
+    if (response.statusCode == 404) {
+      return getStatus();
+    }
+    _handleError(response);
+  }
+
   Future<WorkStatus> clockIn({
     required String requestId,
     String source = 'flutter_app',

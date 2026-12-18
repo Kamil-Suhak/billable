@@ -29,12 +29,14 @@ class LatestEventSummary {
   final String eventType;
   final DateTime occurredAtUtc;
   final DateTime createdAtUtc;
+  final String? location;
 
   const LatestEventSummary({
     required this.id,
     required this.eventType,
     required this.occurredAtUtc,
     DateTime? createdAtUtc,
+    this.location,
   }) : createdAtUtc = createdAtUtc ?? occurredAtUtc;
 
   factory LatestEventSummary.fromJson(Map<String, dynamic> json) {
@@ -50,6 +52,7 @@ class LatestEventSummary {
       eventType: (json['eventType'] ?? json['event_type']) as String,
       occurredAtUtc: occurred,
       createdAtUtc: created,
+      location: json['location'] as String?,
     );
   }
 
@@ -64,28 +67,48 @@ class LatestEventSummary {
 class WorkStatus {
   final WorkState state;
   final bool changed;
+  final String? activeLocation;
   final DateTime? activeSince;
   final DateTime? targetClockOutUtc;
   final DateTime serverTime;
   final int todaySeconds;
   final int monthSeconds;
+  final double monthlyGoalHours;
+  final double? targetProgress;
+  final double? monthProgress;
+  final String? paceStatus;
+  final int? version;
+  final int? elapsedSeconds;
+  final int? remainingTargetSeconds;
   final LatestEventSummary? latestEvent;
 
   const WorkStatus({
     required this.state,
     this.changed = false,
+    this.activeLocation,
     this.activeSince,
     this.targetClockOutUtc,
     required this.serverTime,
     required this.todaySeconds,
     required this.monthSeconds,
+    this.monthlyGoalHours = 80.0,
+    this.targetProgress,
+    this.monthProgress,
+    this.paceStatus,
+    this.version,
+    this.elapsedSeconds,
+    this.remainingTargetSeconds,
     this.latestEvent,
   });
 
   factory WorkStatus.fromJson(Map<String, dynamic> json) {
+    final parsedGoal = (json['monthlyGoalHours'] as num?)?.toDouble();
+    final monthlyGoalHours =
+        (parsedGoal != null && parsedGoal > 0) ? parsedGoal : 80.0;
     return WorkStatus(
       state: WorkState.fromString(json['state'] as String),
       changed: json['changed'] as bool? ?? false,
+      activeLocation: json['activeLocation'] as String?,
       activeSince: json['activeSince'] != null
           ? DateTime.parse(json['activeSince'] as String)
           : null,
@@ -93,16 +116,44 @@ class WorkStatus {
           ? DateTime.parse(json['targetClockOutUtc'] as String)
           : null,
       serverTime: DateTime.parse(json['serverTime'] as String),
-      todaySeconds: json['todaySeconds'] as int? ?? 0,
-      monthSeconds: json['monthSeconds'] as int? ?? 0,
+      todaySeconds: (json['todaySeconds'] as num?)?.toInt() ?? 0,
+      monthSeconds: (json['monthSeconds'] as num?)?.toInt() ?? 0,
+      monthlyGoalHours: monthlyGoalHours,
+      targetProgress: (json['targetProgress'] as num?)?.toDouble(),
+      monthProgress: (json['monthProgress'] as num?)?.toDouble(),
+      paceStatus: json['paceStatus'] as String?,
+      version: (json['version'] as num?)?.toInt(),
+      elapsedSeconds: (json['elapsedSeconds'] as num?)?.toInt(),
+      remainingTargetSeconds:
+          (json['remainingTargetSeconds'] as num?)?.toInt(),
       latestEvent: json['latestEvent'] != null
-          ? LatestEventSummary.fromJson(json['latestEvent'] as Map<String, dynamic>)
+          ? LatestEventSummary.fromJson(
+              json['latestEvent'] as Map<String, dynamic>,
+            )
           : null,
     );
   }
 
   bool get isClockedIn => state == WorkState.clockedIn;
   bool get isClockedOut => state == WorkState.clockedOut;
+
+  double get effectiveMonthProgress {
+    if (monthProgress != null) {
+      return monthProgress!.clamp(0.0, 1.0);
+    }
+    if (monthlyGoalHours <= 0) return 0.0;
+    return (monthSeconds / (monthlyGoalHours * 3600)).clamp(0.0, 1.0);
+  }
+
+  String? get activeLocationLabel {
+    final loc = activeLocation ??
+        (isClockedIn && latestEvent?.eventType == 'clock_in'
+            ? latestEvent?.location
+            : null);
+    if (loc == 'in-office') return 'In-Office';
+    if (loc == 'remote') return 'Remote';
+    return null;
+  }
 
   /// Target shift duration implied by [activeSince] and [targetClockOutUtc].
   Duration? get targetDuration {

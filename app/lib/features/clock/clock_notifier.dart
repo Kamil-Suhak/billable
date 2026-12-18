@@ -72,6 +72,24 @@ class CurrentStatusNotifier extends AsyncNotifier<WorkStatus> {
         invalidateShifts: false,
       );
 
+  /// Quietly reconciles foreground live status without flashing loading state
+  /// or replacing cached data on transient network errors.
+  Future<void> syncLiveStatus() async {
+    if (state.isLoading) return;
+    final prevClockedIn = state.value?.isClockedIn ?? false;
+    try {
+      final repository = ref.read(timeTrackingRepositoryProvider);
+      final status = await repository.fetchCurrentStatus();
+      if (prevClockedIn && status.isClockedOut) {
+        ref.invalidate(shiftsProvider);
+      }
+      state = AsyncData(status);
+      _syncWidget(status);
+    } catch (_) {
+      // Preserve last known status during background live sync.
+    }
+  }
+
   Future<void> resetAndRefresh() => _runStatusTransition(
         (repo) => repo.fetchCurrentStatus(),
         invalidateShifts: false,

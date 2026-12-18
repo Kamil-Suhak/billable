@@ -124,7 +124,9 @@ void main() {
         (WidgetTester tester) async {
       bool shouldFail = false;
       final mockClient = MockClient((request) async {
-        if (!shouldFail && request.url.path.endsWith('/api/v1/status')) {
+        if (!shouldFail &&
+            (request.url.path.endsWith('/api/v1/live') ||
+                request.url.path.endsWith('/api/v1/status'))) {
           return http.Response(
             jsonEncode({
               'state': 'clocked_out',

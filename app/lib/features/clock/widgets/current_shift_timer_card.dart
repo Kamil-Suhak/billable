@@ -11,6 +11,10 @@ class CurrentShiftTimerCard extends StatefulWidget {
   final DateTime? serverTime;
   final int todaySeconds;
   final int monthSeconds;
+  final double monthlyGoalHours;
+  final double? targetProgress;
+  final double? monthProgress;
+  final String? paceStatus;
   final bool enablePeriodicTimer;
   final VoidCallback? onViewHistory;
   final bool showHistoryButton;
@@ -28,6 +32,10 @@ class CurrentShiftTimerCard extends StatefulWidget {
     this.serverTime,
     required this.todaySeconds,
     required this.monthSeconds,
+    this.monthlyGoalHours = 80.0,
+    this.targetProgress,
+    this.monthProgress,
+    this.paceStatus,
     this.enablePeriodicTimer = true,
     this.onViewHistory,
     this.showHistoryButton = true,
@@ -173,10 +181,11 @@ class _CurrentShiftTimerCardState extends State<CurrentShiftTimerCard> {
 
     final liveDelta = _liveAdditionalSeconds();
     final timerDisplay = widget.isClockedIn ? _formatDuration(_elapsed) : '--:--:--';
+    final liveMonthSeconds =
+        widget.monthSeconds + (startedThisMonth ? liveDelta : 0);
     final todayFormatted =
         formatSeconds(widget.todaySeconds + (startedToday ? liveDelta : 0));
-    final monthFormatted =
-        formatSeconds(widget.monthSeconds + (startedThisMonth ? liveDelta : 0));
+    final monthFormatted = formatSeconds(liveMonthSeconds);
 
     final hasTargetFooter = widget.isClockedIn &&
         widget.activeSince != null &&
@@ -184,8 +193,8 @@ class _CurrentShiftTimerCardState extends State<CurrentShiftTimerCard> {
 
     return Container(
       padding: widget.embedded
-          ? const EdgeInsets.symmetric(horizontal: 4, vertical: 4)
-          : const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          ? EdgeInsets.zero
+          : const EdgeInsets.all(16),
       decoration: widget.embedded
           ? null
           : BoxDecoration(
@@ -195,7 +204,7 @@ class _CurrentShiftTimerCardState extends State<CurrentShiftTimerCard> {
                 color: widget.isClockedIn
                     ? activeColor.withValues(alpha: 0.35)
                     : const Color(0xFF334155),
-                width: 1.2,
+                width: 1.0,
               ),
               boxShadow: [
                 BoxShadow(
@@ -238,7 +247,7 @@ class _CurrentShiftTimerCardState extends State<CurrentShiftTimerCard> {
                               overflow: TextOverflow.ellipsis,
                               maxLines: 1,
                               style: TextStyle(
-                                fontSize: 10,
+                                fontSize: 11,
                                 fontWeight: FontWeight.w700,
                                 letterSpacing: 1.0,
                                 color: inactiveColor,
@@ -247,7 +256,7 @@ class _CurrentShiftTimerCardState extends State<CurrentShiftTimerCard> {
                           ),
                         ],
                       ),
-                      const SizedBox(height: 6),
+                      const SizedBox(height: 8),
                       FittedBox(
                         fit: BoxFit.scaleDown,
                         child: Text(
@@ -270,8 +279,9 @@ class _CurrentShiftTimerCardState extends State<CurrentShiftTimerCard> {
                             ? Text(
                                 'Started at ${timeFormat.format(widget.activeSince!.toLocal())} • Today: $todayFormatted',
                                 style: const TextStyle(
-                                  fontSize: 11,
+                                  fontSize: 12,
                                   fontWeight: FontWeight.w500,
+                                  fontFeatures: [FontFeature.tabularFigures()],
                                   color: Color(0xFF94A3B8),
                                 ),
                                 textAlign: TextAlign.center,
@@ -279,8 +289,9 @@ class _CurrentShiftTimerCardState extends State<CurrentShiftTimerCard> {
                             : Text(
                                 "Today's total: $todayFormatted",
                                 style: const TextStyle(
-                                  fontSize: 11,
+                                  fontSize: 12,
                                   fontWeight: FontWeight.w500,
+                                  fontFeatures: [FontFeature.tabularFigures()],
                                   color: Color(0xFF94A3B8),
                                 ),
                                 textAlign: TextAlign.center,
@@ -294,7 +305,7 @@ class _CurrentShiftTimerCardState extends State<CurrentShiftTimerCard> {
                 const VerticalDivider(
                   color: Color(0xFF334155),
                   thickness: 1,
-                  width: 20,
+                  width: 24,
                 ),
 
                 // Right: Month to date & History
@@ -320,7 +331,7 @@ class _CurrentShiftTimerCardState extends State<CurrentShiftTimerCard> {
                               overflow: TextOverflow.ellipsis,
                               maxLines: 1,
                               style: TextStyle(
-                                fontSize: 10,
+                                fontSize: 11,
                                 fontWeight: FontWeight.w700,
                                 letterSpacing: 1.0,
                                 color: Color(0xFF94A3B8),
@@ -329,7 +340,7 @@ class _CurrentShiftTimerCardState extends State<CurrentShiftTimerCard> {
                           ),
                         ],
                       ),
-                      const SizedBox(height: 6),
+                      const SizedBox(height: 8),
                       FittedBox(
                         fit: BoxFit.scaleDown,
                         child: Text(
@@ -383,10 +394,7 @@ class _CurrentShiftTimerCardState extends State<CurrentShiftTimerCard> {
             ),
           ),
           if (hasTargetFooter) ...[
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 12),
-              child: Divider(color: Color(0xFF334155), height: 1),
-            ),
+            const SizedBox(height: 16),
             if (widget.targetClockOutUtc != null) ...[
               _buildProgressBar(
                 context,
@@ -404,8 +412,89 @@ class _CurrentShiftTimerCardState extends State<CurrentShiftTimerCard> {
             ] else if (widget.onOpenCustomTarget != null)
               _buildSetTargetButton(),
           ],
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 16),
+            child: Divider(color: Color(0xFF334155), height: 1),
+          ),
+          _buildMonthlyPaceBar(liveMonthSeconds: liveMonthSeconds),
         ],
       ),
+    );
+  }
+
+  Widget _buildMonthlyPaceBar({required int liveMonthSeconds}) {
+    final goalHours = widget.monthlyGoalHours > 0 ? widget.monthlyGoalHours : 80.0;
+    final workedHours = liveMonthSeconds / 3600.0;
+    final liveRatio = goalHours > 0 ? (workedHours / goalHours) : 0.0;
+    final clampedFraction = (liveMonthSeconds == widget.monthSeconds &&
+            widget.monthProgress != null)
+        ? widget.monthProgress!.clamp(0.0, 1.0)
+        : liveRatio.clamp(0.0, 1.0);
+    final pct = (liveRatio * 100).round();
+    final isOverGoal = liveRatio > 1.0 || widget.paceStatus == 'overtime';
+
+    final goalStr = goalHours == goalHours.roundToDouble()
+        ? '${goalHours.round()}h'
+        : '${goalHours.toStringAsFixed(1)}h';
+    final workedStr = workedHours.toStringAsFixed(1);
+    final fillColor =
+        isOverGoal ? const Color(0xFFF59E0B) : const Color(0xFF10B981);
+
+    return Column(
+      key: const Key('monthly_pace_bar'),
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const Flexible(
+              child: Text(
+                'MONTHLY PACE',
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 1.0,
+                  color: Color(0xFF94A3B8),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              '$workedStr / $goalStr · $pct%',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                fontFeatures: const [FontFeature.tabularFigures()],
+                color: isOverGoal
+                    ? const Color(0xFFFBBF24)
+                    : const Color(0xFFCBD5E1),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(2),
+          child: Container(
+            height: 4,
+            color: const Color(0xFF0F172A),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: FractionallySizedBox(
+                widthFactor: clampedFraction,
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: fillColor,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -509,7 +598,7 @@ class _CurrentShiftTimerCardState extends State<CurrentShiftTimerCard> {
           foregroundColor: const Color(0xFFCBD5E1),
           backgroundColor: const Color(0xFF0F172A),
           side: const BorderSide(color: Color(0xFF334155)),
-          minimumSize: const Size.fromHeight(38),
+          minimumSize: const Size.fromHeight(40),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(10),
           ),
@@ -592,82 +681,83 @@ class _CurrentShiftTimerCardState extends State<CurrentShiftTimerCard> {
   }) {
     final elapsedMinutes = Duration(minutes: elapsed.inMinutes);
     final isOvertime = elapsed >= target;
-    final fraction = isOvertime || target.inMilliseconds <= 0
+    final computedFraction = isOvertime || target.inMilliseconds <= 0
         ? 1.0
         : (elapsed.inMilliseconds / target.inMilliseconds).clamp(0.0, 1.0);
+    final fraction = (elapsed == Duration.zero && widget.targetProgress != null)
+        ? widget.targetProgress!.clamp(0.0, 1.0)
+        : computedFraction;
     final remaining = isOvertime ? Duration.zero : target - elapsedMinutes;
 
-    final barColor = isOvertime ? const Color(0xFFF59E0B) : const Color(0xFF10B981);
-    final glowColor = isOvertime
-        ? const Color(0xFFF59E0B).withValues(alpha: 0.5)
-        : const Color(0xFF10B981).withValues(alpha: 0.5);
+    final fillColor = isOvertime
+        ? const Color(0xFFF59E0B)
+        : const Color(0xFF10B981);
 
     return Column(
       key: const Key('shift_progress_bar'),
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Container(
-          height: 6,
-          decoration: BoxDecoration(
-            color: const Color(0xFF0F172A),
-            borderRadius: BorderRadius.circular(3),
-            border: Border.all(color: const Color(0xFF334155), width: 0.8),
-          ),
-          child: LayoutBuilder(
-            builder: (ctx, constraints) {
-              return Stack(
-                children: [
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 300),
-                    width: constraints.maxWidth * fraction,
-                    decoration: BoxDecoration(
-                      gradient: isOvertime
-                          ? const LinearGradient(
-                              colors: [Color(0xFFD97706), Color(0xFFF59E0B)],
-                            )
-                          : const LinearGradient(
-                              colors: [Color(0xFF10B981), Color(0xFF34D399)],
-                            ),
-                      borderRadius: BorderRadius.circular(3),
-                      boxShadow: [
-                        BoxShadow(
-                          color: glowColor,
-                          blurRadius: 6,
-                          spreadRadius: 1,
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              );
-            },
-          ),
-        ),
-        const SizedBox(height: 4),
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                isOvertime ? Icons.warning_amber_rounded : Icons.hourglass_bottom_rounded,
-                size: 11,
-                color: barColor,
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Flexible(
+              child: Text(
+                isOvertime ? 'OVERTIME' : 'SHIFT TARGET',
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 1.0,
+                  color: isOvertime
+                      ? const Color(0xFFFBBF24)
+                      : const Color(0xFF94A3B8),
+                ),
               ),
-              const SizedBox(width: 4),
-              Text(
+            ),
+            const SizedBox(width: 8),
+            Flexible(
+              flex: 2,
+              child: Text(
                 isOvertime
                     ? 'Target reached • Overtime: +${_formatHoursMinutes(elapsedMinutes - target)}'
                     : 'Target: ${_formatHoursMinutes(target)} • Remaining: ${_formatHoursMinutes(remaining)}',
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.right,
                 style: TextStyle(
-                  fontSize: 10,
+                  fontSize: 12,
                   fontWeight: FontWeight.w600,
-                  color: isOvertime ? const Color(0xFFFBBF24) : const Color(0xFF34D399),
-                  letterSpacing: 0.2,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                  color: isOvertime
+                      ? const Color(0xFFFBBF24)
+                      : const Color(0xFFCBD5E1),
                 ),
               ),
-            ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(2),
+          child: Container(
+            height: 4,
+            color: const Color(0xFF0F172A),
+            child: LayoutBuilder(
+              builder: (ctx, constraints) {
+                return Align(
+                  alignment: Alignment.centerLeft,
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 300),
+                    width: constraints.maxWidth * fraction,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: fillColor,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                );
+              },
+            ),
           ),
         ),
       ],

@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 import '../../../api/models.dart';
 import 'clock_action_button.dart';
 import 'current_shift_timer_card.dart';
 import 'cyber_orbit_badge.dart';
+import 'live_status_footer.dart';
 
 class CurrentTrackerCard extends StatelessWidget {
   final WorkStatus status;
@@ -40,7 +40,6 @@ class CurrentTrackerCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isClockedIn = status.state == WorkState.clockedIn;
-    final timeFormat = DateFormat('HH:mm');
     const slateDark = Color(0xFF1E293B);
 
     return CyberOrbitBorder(
@@ -51,7 +50,7 @@ class CurrentTrackerCard extends StatelessWidget {
       borderColor: isClockedIn
           ? const Color(0xFF10B981).withValues(alpha: 0.35)
           : const Color(0xFF334155),
-      borderWidth: 1.2,
+      borderWidth: 1.0,
       duration: const Duration(milliseconds: 5600),
       child: Padding(
         padding: const EdgeInsets.all(32),
@@ -77,6 +76,10 @@ class CurrentTrackerCard extends StatelessWidget {
             serverTime: status.serverTime,
             todaySeconds: status.todaySeconds,
             monthSeconds: status.monthSeconds,
+            monthlyGoalHours: status.monthlyGoalHours,
+            targetProgress: status.targetProgress,
+            monthProgress: status.monthProgress,
+            paceStatus: status.paceStatus,
             enablePeriodicTimer: enableAnimations,
             onViewHistory: onViewHistory,
             showHistoryButton: false,
@@ -141,8 +144,10 @@ class CurrentTrackerCard extends StatelessWidget {
                   ),
                 ),
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: Colors.amber[800],
-                  side: BorderSide(color: Colors.amber[800]!),
+                  foregroundColor: const Color(0xFFFBBF24),
+                  side: BorderSide(
+                    color: const Color(0xFFF59E0B).withValues(alpha: 0.45),
+                  ),
                   padding:
                       const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                   shape: RoundedRectangleBorder(
@@ -156,14 +161,12 @@ class CurrentTrackerCard extends StatelessWidget {
           ],
 
           const SizedBox(height: 16),
-          Center(
-            child: Text(
-              'Last synced: ${timeFormat.format(status.serverTime.toLocal())}',
-              style: const TextStyle(
-                fontSize: 12,
-                color: Color(0xFF94A3B8),
-              ),
-            ),
+          LiveStatusFooter(
+            isClockedIn: isClockedIn,
+            activeLocationLabel: status.activeLocationLabel,
+            paceStatus: status.paceStatus,
+            serverTime: status.serverTime,
+            enableAnimation: enableAnimations,
           ),
         ],
       ),

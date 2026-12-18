@@ -16,6 +16,7 @@ import 'widgets/clock_action_button.dart';
 import 'widgets/shift_target_dialog.dart';
 import '../history/recent_shifts_view.dart';
 import 'widgets/current_tracker_card.dart';
+import 'widgets/live_status_footer.dart';
 
 class ClockScreen extends ConsumerStatefulWidget {
   final bool enableAnimations;
@@ -32,6 +33,7 @@ class ClockScreen extends ConsumerStatefulWidget {
 class _ClockScreenState extends ConsumerState<ClockScreen>
     with WidgetsBindingObserver {
   Timer? _gracePeriodTicker;
+  Timer? _liveSyncTimer;
   bool _isUpdatingTarget = false;
   bool _isRefreshingTargetReached = false;
   bool _isDesktopShiftsExpanded = false;
@@ -48,12 +50,33 @@ class _ClockScreenState extends ConsumerState<ClockScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _configureLiveSyncTimer();
+  }
+
+  void _configureLiveSyncTimer() {
+    _liveSyncTimer?.cancel();
+    _liveSyncTimer = null;
+    if (widget.enableAnimations) {
+      _liveSyncTimer = Timer.periodic(const Duration(seconds: 60), (_) {
+        if (!mounted) return;
+        unawaited(ref.read(currentStatusProvider.notifier).syncLiveStatus());
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant ClockScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.enableAnimations != oldWidget.enableAnimations) {
+      _configureLiveSyncTimer();
+    }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _gracePeriodTicker?.cancel();
+    _liveSyncTimer?.cancel();
     super.dispose();
   }
 
@@ -265,7 +288,7 @@ class _ClockScreenState extends ConsumerState<ClockScreen>
                         borderRadius: BorderRadius.circular(16),
                         border: Border.all(
                           color: const Color(0xFF334155),
-                          width: 1.2,
+                          width: 1.0,
                         ),
                       ),
                       child: Column(
@@ -375,7 +398,6 @@ class _ClockScreenState extends ConsumerState<ClockScreen>
   Widget _buildStatusContent(
       BuildContext context, WorkStatus status, bool isLoading) {
     final isClockedIn = status.state == WorkState.clockedIn;
-    final timeFormat = DateFormat('HH:mm');
 
     return Center(
       child: ConstrainedBox(
@@ -391,7 +413,7 @@ class _ClockScreenState extends ConsumerState<ClockScreen>
             enableAnimation: widget.enableAnimations,
           ),
         ),
-        const SizedBox(height: 28),
+        const SizedBox(height: 24),
 
         // Central Current Shift Timer Card (Stationary Anchor)
         CurrentShiftTimerCard(
@@ -401,6 +423,10 @@ class _ClockScreenState extends ConsumerState<ClockScreen>
           serverTime: status.serverTime,
           todaySeconds: status.todaySeconds,
           monthSeconds: status.monthSeconds,
+          monthlyGoalHours: status.monthlyGoalHours,
+          targetProgress: status.targetProgress,
+          monthProgress: status.monthProgress,
+          paceStatus: status.paceStatus,
           enablePeriodicTimer: widget.enableAnimations,
           isAdjustingTarget: _isUpdatingTarget,
           onAdjustTargetDelta: (delta) =>
@@ -409,7 +435,7 @@ class _ClockScreenState extends ConsumerState<ClockScreen>
           onTargetReached: _handleTargetReached,
           onViewHistory: () => RecentShiftsSheet.show(context),
         ),
-        const SizedBox(height: 36),
+        const SizedBox(height: 32),
 
         // Action Buttons
         Row(
@@ -419,7 +445,7 @@ class _ClockScreenState extends ConsumerState<ClockScreen>
                 isClockIn: true,
                 isLoading: isLoading && !isClockedIn,
                 isEnabled: !isLoading && !isClockedIn,
-                padding: const EdgeInsets.symmetric(vertical: 18),
+                padding: const EdgeInsets.symmetric(vertical: 16),
                 onAction: _handleClockIn,
               ),
             ),
@@ -429,7 +455,7 @@ class _ClockScreenState extends ConsumerState<ClockScreen>
                 isClockIn: false,
                 isLoading: isLoading && isClockedIn,
                 isEnabled: !isLoading && isClockedIn,
-                padding: const EdgeInsets.symmetric(vertical: 18),
+                padding: const EdgeInsets.symmetric(vertical: 16),
                 onAction: ({
                   int? offsetMinutes,
                   Duration? plannedDuration,
@@ -448,17 +474,23 @@ class _ClockScreenState extends ConsumerState<ClockScreen>
           Center(
             child: OutlinedButton.icon(
               key: const Key('undo_button'),
-              icon: const Icon(Icons.undo, size: 18),
+              icon: const Icon(Icons.undo, size: 16),
               label: Text(
                 'Undo ${status.latestEvent!.eventType == 'clock_in' ? 'Clock In' : 'Clock Out'}',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
               style: OutlinedButton.styleFrom(
-                foregroundColor: Colors.amber[800],
-                side: BorderSide(color: Colors.amber[800]!),
+                foregroundColor: const Color(0xFFFBBF24),
+                side: BorderSide(
+                  color: const Color(0xFFF59E0B).withValues(alpha: 0.45),
+                ),
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(20),
+                  borderRadius: BorderRadius.circular(10),
                 ),
               ),
               onPressed: isLoading
@@ -473,14 +505,13 @@ class _ClockScreenState extends ConsumerState<ClockScreen>
 
         const SizedBox(height: 24),
 
-        // Last synced info
-        Center(
-          child: Text(
-            'Last synced: ${timeFormat.format(status.serverTime.toLocal())}',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Colors.grey[500],
-                ),
-          ),
+        // Live telemetry footer
+        LiveStatusFooter(
+          isClockedIn: isClockedIn,
+          activeLocationLabel: status.activeLocationLabel,
+          paceStatus: status.paceStatus,
+          serverTime: status.serverTime,
+          enableAnimation: widget.enableAnimations,
         ),
       ],
     ),
@@ -702,7 +733,7 @@ class _ClockScreenState extends ConsumerState<ClockScreen>
         if (mounted) {
           messenger.showSnackBar(
             SnackBar(
-              content: Text('Successfully reverted $eventTypeLabel!'),
+              content: Text('Reverted $eventTypeLabel'),
               backgroundColor: const Color(0xFF0F766E),
             ),
           );

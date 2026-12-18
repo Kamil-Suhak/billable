@@ -9,7 +9,7 @@ class TimeTrackingRepository {
   TimeTrackingRepository(this._apiClient);
 
   Future<WorkStatus> fetchCurrentStatus() async {
-    return await _apiClient.getStatus();
+    return await _apiClient.getLiveStatus();
   }
 
   Future<WorkStatus> clockIn({

@@ -41,6 +41,9 @@ class _MockStatusNotifier extends AsyncNotifier<WorkStatus>
   Future<void> refreshStatus() async {}
 
   @override
+  Future<void> syncLiveStatus() async {}
+
+  @override
   Future<void> resetAndRefresh() async {}
 
   @override
