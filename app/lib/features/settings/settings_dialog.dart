@@ -32,6 +32,8 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
   late final TextEditingController _tokenController;
   bool _obscureToken = true;
   bool _isSaving = false;
+  bool _hasHydratedSettings = false;
+  bool _hasUserEdited = false;
   String _environment = 'production';
   Future<LiveUpdatePromotionState>? _liveUpdatePromotionFuture;
 
@@ -67,27 +69,30 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    final settingsAsync = ref.read(settingsProvider);
-    final settings = settingsAsync.value;
+    _tokenController = TextEditingController();
+    final settings = ref.read(settingsProvider).value;
+    if (settings != null) {
+      _hydrateFromSettings(settings);
+    }
+    _refreshLiveUpdatePromotion();
+  }
 
+  void _hydrateFromSettings(AppSettings settings) {
+    _hasHydratedSettings = true;
     _environment =
-        (settings?.environment == 'staging') ? 'staging' : 'production';
+        (settings.environment == 'staging') ? 'staging' : 'production';
 
-    _prodToken = settings?.prodToken ?? '';
-    _prodReminderMinutes =
-        settings?.prodReminderMinutes ?? settings?.shiftReminderMinutes ?? 0;
-    _prodVibrationsEnabled =
-        settings?.prodVibrationsEnabled ?? settings?.vibrationsEnabled ?? true;
+    _prodToken = settings.prodToken;
+    _prodReminderMinutes = settings.prodReminderMinutes;
+    _prodVibrationsEnabled = settings.prodVibrationsEnabled;
 
-    _stagingToken = settings?.stagingToken ?? '';
-    _stagingReminderMinutes = settings?.stagingReminderMinutes ?? 0;
-    _stagingVibrationsEnabled = settings?.stagingVibrationsEnabled ?? true;
+    _stagingToken = settings.stagingToken;
+    _stagingReminderMinutes = settings.stagingReminderMinutes;
+    _stagingVibrationsEnabled = settings.stagingVibrationsEnabled;
 
     final initialToken =
         _environment == 'staging' ? _stagingToken : _prodToken;
-
-    _tokenController = TextEditingController(text: initialToken);
-    _refreshLiveUpdatePromotion();
+    _tokenController.text = initialToken;
   }
 
   void _refreshLiveUpdatePromotion() {
@@ -109,6 +114,7 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
 
   void _switchEnvironment(String targetEnv) {
     if (_environment == targetEnv) return;
+    _hasUserEdited = true;
 
     if (_environment == 'production') {
       _prodToken = _tokenController.text.trim();
@@ -222,6 +228,13 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<AsyncValue<AppSettings>>(settingsProvider, (_, next) {
+      final loaded = next.value;
+      if (loaded != null && !_hasHydratedSettings && !_hasUserEdited && mounted) {
+        setState(() => _hydrateFromSettings(loaded));
+      }
+    });
+
     return AlertDialog(
       backgroundColor: const Color(0xFF1E293B),
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
@@ -404,6 +417,9 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
                           controller: _tokenController,
                           enabled: !_isSaving,
                           obscureText: _obscureToken,
+                          onChanged: (_) => setState(() {
+                            _hasUserEdited = true;
+                          }),
                           decoration: InputDecoration(
                             labelText: _environment == 'staging'
                                 ? 'Bearer Token (Staging)'
@@ -619,6 +635,7 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
     final liveUpdates = ref.read(liveUpdateServiceProvider);
     final future =
         _liveUpdatePromotionFuture ?? liveUpdates.getPromotionState();
+    final hasToken = _tokenController.text.trim().isNotEmpty;
 
     return Column(
       key: const Key('live_updates_settings_section'),
@@ -699,16 +716,16 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
             TextButton(
               key: const Key('live_updates_preview_card_button'),
               style: TextButton.styleFrom(
-                foregroundColor: const Color(0xFFCBD5E1),
-                backgroundColor: const Color(0xFF0F172A),
+                foregroundColor: const Color(0xFF94A3B8),
+                disabledForegroundColor: const Color(0xFF475569),
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
                 minimumSize: const Size(0, 44),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(8),
                 ),
               ),
-              onPressed: _isSaving
+              onPressed: (_isSaving || !hasToken)
                   ? null
                   : () => liveUpdates.openFloatingCard(
                         status: ref.read(currentStatusProvider).value,

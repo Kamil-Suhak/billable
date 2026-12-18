@@ -83,6 +83,10 @@ class _FixedStatusNotifier extends CurrentStatusNotifier {
 
   @override
   Future<WorkStatus> build() async => _status;
+
+  void emitStatus(WorkStatus next) {
+    state = AsyncData(next);
+  }
 }
 
 void main() {
@@ -260,6 +264,8 @@ void main() {
         ProviderScope(
           overrides: [
             liveUpdateServiceProvider.overrideWithValue(fakeLiveUpdates),
+            widgetSyncServiceProvider
+                .overrideWithValue(const NoOpWidgetSyncService()),
             currentStatusProvider.overrideWith(
               () => _FixedStatusNotifier(activeStatus),
             ),
@@ -324,6 +330,38 @@ void main() {
       expect(find.text('Not promoted'), findsOneWidget);
     });
 
+    testWidgets('disables Preview Floating Card when device token is empty', (tester) async {
+      FlutterSecureStorage.setMockInitialValues({
+        AppConfig.environmentKey: 'production',
+      });
+      final fakeLiveUpdates = _FakeLiveUpdateService(supported: true);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            liveUpdateServiceProvider.overrideWithValue(fakeLiveUpdates),
+            widgetSyncServiceProvider
+                .overrideWithValue(const NoOpWidgetSyncService()),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(body: SettingsDialog()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final previewFinder = find.byKey(const Key('live_updates_preview_card_button'));
+      expect(previewFinder, findsOneWidget);
+      final buttonBefore = tester.widget<TextButton>(previewFinder);
+      expect(buttonBefore.onPressed, isNull);
+
+      await tester.enterText(find.byType(TextFormField), 'valid-token-abc');
+      await tester.pump();
+
+      final buttonAfter = tester.widget<TextButton>(previewFinder);
+      expect(buttonAfter.onPressed, isNotNull);
+    });
+
     testWidgets('hides Live Updates section when unsupported (e.g. Web)', (tester) async {
       await tester.pumpWidget(
         ProviderScope(
@@ -359,6 +397,8 @@ void main() {
         ProviderScope(
           overrides: [
             liveUpdateServiceProvider.overrideWithValue(fakeLiveUpdates),
+            widgetSyncServiceProvider
+                .overrideWithValue(const NoOpWidgetSyncService()),
             currentStatusProvider.overrideWith(
               () => _FixedStatusNotifier(activeStatus),
             ),
@@ -382,6 +422,91 @@ void main() {
       fakeLiveUpdates.onTap?.call(liveUpdateFloatingCardRoute);
       await tester.pump();
       expect(fakeLiveUpdates.openFloatingCardCount, 2);
+    });
+
+    testWidgets('re-syncs Live Update when quantized targetProgress or paceStatus changes',
+        (tester) async {
+      final fakeLiveUpdates = _FakeLiveUpdateService(supported: true);
+      final baseSince = DateTime.utc(2026, 12, 18, 9, 0);
+      final baseTarget = DateTime.utc(2026, 12, 18, 17, 0);
+      final notifier = _FixedStatusNotifier(
+        WorkStatus(
+          state: WorkState.clockedIn,
+          activeLocation: 'remote',
+          activeSince: baseSince,
+          targetClockOutUtc: baseTarget,
+          serverTime: DateTime.utc(2026, 12, 18, 12, 0),
+          todaySeconds: 10800,
+          monthSeconds: 36000,
+          targetProgress: 0.37,
+          paceStatus: 'on_track',
+        ),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            liveUpdateServiceProvider.overrideWithValue(fakeLiveUpdates),
+            currentStatusProvider.overrideWith(() => notifier),
+          ],
+          child: const MaterialApp(
+            home: ClockScreen(enableAnimations: false),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(fakeLiveUpdates.syncedStatuses.length, 1);
+
+      // Tiny change within same 5% bucket (0.37 -> 0.374 both round to 7/20) should NOT re-sync
+      notifier.emitStatus(
+        WorkStatus(
+          state: WorkState.clockedIn,
+          activeLocation: 'remote',
+          activeSince: baseSince,
+          targetClockOutUtc: baseTarget,
+          serverTime: DateTime.utc(2026, 12, 18, 12, 1),
+          todaySeconds: 10860,
+          monthSeconds: 36060,
+          targetProgress: 0.374,
+          paceStatus: 'on_track',
+        ),
+      );
+      await tester.pump();
+      expect(fakeLiveUpdates.syncedStatuses.length, 1);
+
+      // Crossing a 5% bucket (0.374 -> 0.45 = 9/20) MUST re-sync
+      notifier.emitStatus(
+        WorkStatus(
+          state: WorkState.clockedIn,
+          activeLocation: 'remote',
+          activeSince: baseSince,
+          targetClockOutUtc: baseTarget,
+          serverTime: DateTime.utc(2026, 12, 18, 12, 36),
+          todaySeconds: 12960,
+          monthSeconds: 38160,
+          targetProgress: 0.45,
+          paceStatus: 'on_track',
+        ),
+      );
+      await tester.pump();
+      expect(fakeLiveUpdates.syncedStatuses.length, 2);
+
+      // Pace transition (on_track -> overtime) MUST re-sync
+      notifier.emitStatus(
+        WorkStatus(
+          state: WorkState.clockedIn,
+          activeLocation: 'remote',
+          activeSince: baseSince,
+          targetClockOutUtc: baseTarget,
+          serverTime: DateTime.utc(2026, 12, 18, 17, 5),
+          todaySeconds: 29100,
+          monthSeconds: 54300,
+          targetProgress: 1.0,
+          paceStatus: 'overtime',
+        ),
+      );
+      await tester.pump();
+      expect(fakeLiveUpdates.syncedStatuses.length, 3);
     });
   });
 }

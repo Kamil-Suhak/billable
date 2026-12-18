@@ -102,8 +102,12 @@ class _ClockScreenState extends ConsumerState<ClockScreen>
   }
 
   void _syncLiveUpdateIfNeeded(WorkStatus status) {
+    final quantizedProgress =
+        status.targetProgress != null && status.targetProgress!.isFinite
+            ? (status.targetProgress!.clamp(0.0, 1.0) * 20).round()
+            : -1;
     final sig =
-        '${status.isClockedIn}|${status.activeSince?.toUtc().toIso8601String()}|${status.targetClockOutUtc?.toUtc().toIso8601String()}|${status.activeLocationLabel}';
+        '${status.isClockedIn}|${status.activeSince?.toUtc().toIso8601String()}|${status.targetClockOutUtc?.toUtc().toIso8601String()}|${status.activeLocationLabel}|$quantizedProgress|${status.paceStatus}';
     if (_lastLiveUpdateSignature == sig) return;
     _lastLiveUpdateSignature = sig;
     unawaited(ref.read(liveUpdateServiceProvider).syncStatus(status));
