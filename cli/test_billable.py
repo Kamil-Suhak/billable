@@ -306,6 +306,63 @@ class BillableCliTests(unittest.TestCase):
         self.assertIn("abcd…wxyz", shown)
         self.assertNotIn("abcd12345678wxyz", shown)
 
+    def test_config_set_url_validation_and_insecure_http_guard(self) -> None:
+        # Localhost HTTP URLs are allowed without flag
+        for local_url in (
+            "http://localhost:8787/",
+            "http://127.0.0.1:8787",
+            "http://[::1]:8787",
+        ):
+            out, err = io.StringIO(), io.StringIO()
+            code = billable.main(
+                ["config", "set-url", local_url],
+                config_path=self.config_path,
+                stdout=out,
+                stderr=err,
+            )
+            self.assertEqual(code, 0, msg=f"Expected {local_url} to succeed: {err.getvalue()}")
+            self.assertEqual(billable.load_config(self.config_path)["apiUrl"], local_url.rstrip("/"))
+
+        # Non-localhost HTTP is rejected by default
+        out, err = io.StringIO(), io.StringIO()
+        code = billable.main(
+            ["config", "set-url", "http://api.example.com"],
+            config_path=self.config_path,
+            stdout=out,
+            stderr=err,
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("allow-insecure-http", err.getvalue())
+
+        # Non-localhost HTTP succeeds with explicit --allow-insecure-http
+        out, err = io.StringIO(), io.StringIO()
+        code = billable.main(
+            ["config", "set-url", "--allow-insecure-http", "http://api.example.com/"],
+            config_path=self.config_path,
+            stdout=out,
+            stderr=err,
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(billable.load_config(self.config_path)["apiUrl"], "http://api.example.com")
+
+        # Malformed URLs are rejected
+        for bad_url in (
+            "ftp://example.com",
+            "https://",
+            "https://bad host.example.com",
+            "https://example.com:notaport",
+            "not-a-url",
+            "   ",
+        ):
+            out, err = io.StringIO(), io.StringIO()
+            code = billable.main(
+                ["config", "set-url", bad_url],
+                config_path=self.config_path,
+                stdout=out,
+                stderr=err,
+            )
+            self.assertEqual(code, 1, msg=f"Expected {bad_url!r} to be rejected")
+
 
 if __name__ == "__main__":
     unittest.main()

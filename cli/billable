@@ -11,6 +11,7 @@ import re
 import stat
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from datetime import datetime, timezone
@@ -122,6 +123,47 @@ def save_config(updates: dict[str, Any], config_path: Path | None = None) -> Pat
     os.replace(tmp_path, path)
     os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
     return path
+
+
+LOCAL_HTTP_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def validate_api_url(raw_url: str, *, allow_insecure_http: bool = False) -> str:
+    trimmed = raw_url.strip()
+    if not trimmed or any(ch.isspace() for ch in trimmed):
+        raise CliError(
+            "Invalid URL: must be a non-empty URL without whitespace.",
+            code="INVALID_URL",
+        )
+
+    parsed = urllib.parse.urlparse(trimmed)
+    if parsed.scheme not in ("https", "http"):
+        raise CliError(
+            "URL must use https:// (or http:// for localhost).",
+            code="INVALID_URL",
+        )
+
+    try:
+        _ = parsed.port
+    except ValueError as exc:
+        raise CliError("Invalid URL port.", code="INVALID_URL") from exc
+
+    hostname = parsed.hostname
+    if not parsed.netloc or not hostname:
+        raise CliError("Invalid URL: missing hostname.", code="INVALID_URL")
+
+    if (
+        parsed.scheme == "http"
+        and hostname.lower() not in LOCAL_HTTP_HOSTS
+        and not allow_insecure_http
+    ):
+        raise CliError(
+            "Refusing cleartext http:// URL for non-localhost host. "
+            "Use https:// or pass --allow-insecure-http to override.",
+            code="INSECURE_URL",
+        )
+
+    return trimmed.rstrip("/")
 
 
 def mask_token(token: str) -> str:
@@ -510,6 +552,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_cfg_url = cfg_sub.add_parser("set-url", help="Set the Billable Worker API base URL.")
     p_cfg_url.add_argument("url", help="Base URL (https://...)")
+    p_cfg_url.add_argument(
+        "--allow-insecure-http",
+        action="store_true",
+        help="Allow cleartext http:// for non-localhost URLs.",
+    )
 
     cfg_sub.add_parser("set-token", help="Set device bearer token via hidden prompt.")
 
@@ -733,9 +780,10 @@ def cmd_config(
         return 0
 
     if args.config_command == "set-url":
-        url = args.url.strip().rstrip("/")
-        if not (url.startswith("https://") or url.startswith("http://")):
-            raise CliError("URL must start with https:// or http://", code="INVALID_URL")
+        url = validate_api_url(
+            args.url,
+            allow_insecure_http=bool(getattr(args, "allow_insecure_http", False)),
+        )
         path = save_config({"apiUrl": url}, config_path)
         stdout.write(f"Saved API URL to {path}\n")
         return 0
