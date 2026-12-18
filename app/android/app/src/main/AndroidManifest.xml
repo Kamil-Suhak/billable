@@ -2,6 +2,8 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.VIBRATE"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
     <uses-permission android:name="android.permission.USE_EXACT_ALARM"/>
 
@@ -28,6 +30,17 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".ui.overlay.FloatingCardActivity"
+            android:exported="false"
+            android:theme="@style/Theme.FloatingSheet"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:autoRemoveFromRecents="true"
+            android:launchMode="singleInstance"
+            android:noHistory="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden" />
 
         <!-- Receiver for Android Widget -->
         <receiver
@@ -60,6 +73,10 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+
+        <meta-data
+            android:name="com.t_tech_app.live_updates.default_icon"
+            android:value="ic_stat_billable" />
 
         <meta-data
             android:name="flutterEmbedding"
