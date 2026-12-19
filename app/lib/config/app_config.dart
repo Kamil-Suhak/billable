@@ -7,7 +7,7 @@ class AppConfig {
 
   // --- App Metadata ---
   static const String appName = 'Billable';
-  static const String appVersion = '2.1.0';
+  static const String appVersion = '2.2.0';
 
   // --- API Configuration ---
   /// Default base URL for API communication.
