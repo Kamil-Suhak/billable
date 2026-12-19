@@ -195,11 +195,17 @@ class _ClockActionButtonState extends State<ClockActionButton> {
                             size: 20,
                           ),
                         const SizedBox(width: 6),
-                        Text(
-                          widget.isClockIn ? 'CLOCK IN' : 'CLOCK OUT',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.5,
+                        Flexible(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              widget.isClockIn ? 'CLOCK IN' : 'CLOCK OUT',
+                              maxLines: 1,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.5,
+                              ),
+                            ),
                           ),
                         ),
                       ],

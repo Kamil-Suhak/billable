@@ -10,13 +10,10 @@ import '../settings/settings_dialog.dart';
 import '../settings/settings_notifier.dart';
 import '../../services/platform/platform_services.dart';
 import 'clock_notifier.dart';
-import 'widgets/current_shift_timer_card.dart';
-import 'widgets/cyber_orbit_badge.dart';
-import 'widgets/clock_action_button.dart';
 import 'widgets/shift_target_dialog.dart';
 import '../history/recent_shifts_view.dart';
 import 'widgets/current_tracker_card.dart';
-import 'widgets/live_status_footer.dart';
+import 'widgets/mobile_clock_dashboard.dart';
 
 class ClockScreen extends ConsumerStatefulWidget {
   final bool enableAnimations;
@@ -201,67 +198,21 @@ class _ClockScreenState extends ConsumerState<ClockScreen>
       }
     });
 
+    final isDesktop = MediaQuery.sizeOf(context).width >= 900;
+
     return Scaffold(
-      appBar: AppBar(
-        leading: IconButton(
-          icon: const Icon(Icons.assessment_outlined),
-          tooltip: 'Reports',
-          onPressed: () {
-            Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const ReportsScreen()),
-            );
-          },
-        ),
-        title: isStaging
-            ? const Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    'Billable',
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-                  ),
-                  Text(
-                    'STAGING',
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFFFBBF24),
-                      letterSpacing: 1.0,
-                    ),
-                  ),
-                ],
-              )
-            : const Text(
-                'Billable',
-                overflow: TextOverflow.ellipsis,
-              ),
-        centerTitle: true,
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            tooltip: 'Refresh Status',
-            onPressed: isLoading
-                ? null
-                : () =>
-                    ref.read(currentStatusProvider.notifier).refreshStatus(),
-          ),
-          IconButton(
-            icon: const Icon(Icons.settings),
-            tooltip: 'Server Settings',
-            onPressed: () => SettingsDialog.show(context),
-          ),
-        ],
-      ),
+      appBar: isDesktop
+          ? _buildDesktopAppBar(context, isLoading, isStaging)
+          : _buildMobileAppBar(context, isLoading, isStaging),
       body: RefreshIndicator(
         onRefresh: () =>
             ref.read(currentStatusProvider.notifier).refreshStatus(),
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final isDesktop = constraints.maxWidth >= 900;
+            final useDesktop = constraints.maxWidth >= 900;
             final showContent = statusAsync.hasValue;
 
-            if (isDesktop) {
+            if (useDesktop) {
               return showContent
                   ? _buildDesktopLayout(
                       context, statusAsync.value!, isLoading)
@@ -276,31 +227,182 @@ class _ClockScreenState extends ConsumerState<ClockScreen>
                     );
             }
 
+            if (showContent) {
+              return _buildMobileDashboard(
+                  context, statusAsync.value!, isLoading);
+            }
+
             return SingleChildScrollView(
               physics: const AlwaysScrollableScrollPhysics(),
               child: ConstrainedBox(
                 constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 24.0, vertical: 32.0),
-                  child: showContent
-                      ? _buildStatusContent(
-                          context, statusAsync.value!, isLoading)
-                      : statusAsync.when(
-                          data: (status) =>
-                              _buildStatusContent(context, status, isLoading),
-                          loading: () => const Center(
-                            child: CircularProgressIndicator(),
-                          ),
-                          error: (err, stack) =>
-                              _buildErrorContent(context, err, isLoading),
-                        ),
+                child: statusAsync.when(
+                  data: (status) =>
+                      _buildMobileDashboard(context, status, isLoading),
+                  loading: () => const Center(
+                    child: CircularProgressIndicator(),
+                  ),
+                  error: (err, stack) => Padding(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 24.0, vertical: 32.0),
+                    child: _buildErrorContent(context, err, isLoading),
+                  ),
                 ),
               ),
             );
           },
         ),
       ),
+    );
+  }
+
+  PreferredSizeWidget _buildDesktopAppBar(
+    BuildContext context,
+    bool isLoading,
+    bool isStaging,
+  ) {
+    return AppBar(
+      leading: IconButton(
+        icon: const Icon(Icons.assessment_outlined),
+        tooltip: 'Reports',
+        onPressed: () {
+          Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => const ReportsScreen()),
+          );
+        },
+      ),
+      title: isStaging
+          ? const Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Billable',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+                ),
+                Text(
+                  'STAGING',
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFFFBBF24),
+                    letterSpacing: 1.0,
+                  ),
+                ),
+              ],
+            )
+          : const Text(
+              'Billable',
+              overflow: TextOverflow.ellipsis,
+            ),
+      centerTitle: true,
+      actions: [
+        IconButton(
+          icon: const Icon(Icons.refresh),
+          tooltip: 'Refresh Status',
+          onPressed: isLoading
+              ? null
+              : () =>
+                  ref.read(currentStatusProvider.notifier).refreshStatus(),
+        ),
+        IconButton(
+          icon: const Icon(Icons.settings),
+          tooltip: 'Server Settings',
+          onPressed: () => SettingsDialog.show(context),
+        ),
+      ],
+    );
+  }
+
+  PreferredSizeWidget _buildMobileAppBar(
+    BuildContext context,
+    bool isLoading,
+    bool isStaging,
+  ) {
+    return AppBar(
+      backgroundColor: const Color(0xFF0F172A),
+      surfaceTintColor: Colors.transparent,
+      scrolledUnderElevation: 0,
+      titleSpacing: 16,
+      centerTitle: false,
+      title: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text(
+            'Billable',
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.3,
+              color: Color(0xFFF8FAFC),
+            ),
+          ),
+          if (isStaging) ...[
+            const SizedBox(width: 8),
+            const Text(
+              'STAGING',
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFFFBBF24),
+                letterSpacing: 1.0,
+              ),
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        IconButton(
+          icon: const Icon(Icons.refresh, size: 22),
+          color: const Color(0xFFCBD5E1),
+          tooltip: 'Refresh Status',
+          onPressed: isLoading
+              ? null
+              : () =>
+                  ref.read(currentStatusProvider.notifier).refreshStatus(),
+        ),
+        IconButton(
+          icon: const Icon(Icons.settings_outlined, size: 22),
+          color: const Color(0xFFCBD5E1),
+          tooltip: 'Server Settings',
+          onPressed: () => SettingsDialog.show(context),
+        ),
+        const SizedBox(width: 4),
+      ],
+      bottom: const PreferredSize(
+        preferredSize: Size.fromHeight(1),
+        child: Divider(height: 1, thickness: 1, color: Color(0xFF1E293B)),
+      ),
+    );
+  }
+
+  Widget _buildMobileDashboard(
+    BuildContext context,
+    WorkStatus status,
+    bool isLoading,
+  ) {
+    final recentShifts = ref.watch(shiftsProvider).value;
+
+    return MobileClockDashboard(
+      status: status,
+      isLoading: isLoading,
+      enableAnimations: widget.enableAnimations,
+      isAdjustingTarget: _isUpdatingTarget,
+      recentShifts: recentShifts,
+      onOpenReports: () {
+        Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const ReportsScreen()),
+        );
+      },
+      onViewHistory: () => RecentShiftsSheet.show(context),
+      onAdjustTargetDelta: (delta) =>
+          _applyTargetUpdate(deltaMinutes: delta),
+      onOpenCustomTarget: () => _openCustomTargetDialog(status),
+      onTargetReached: _handleTargetReached,
+      onClockIn: _handleClockIn,
+      onClockOut: _handleClockOut,
+      onUndo: (event) => _showUndoConfirmationDialog(context, event),
     );
   }
 
@@ -454,130 +556,6 @@ class _ClockScreenState extends ConsumerState<ClockScreen>
         );
       },
     );
-  }
-
-  Widget _buildStatusContent(
-      BuildContext context, WorkStatus status, bool isLoading) {
-    final isClockedIn = status.state == WorkState.clockedIn;
-
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 500),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-        // Status Badge with Animated Cyber Orbiting Beacon
-        Center(
-          child: CyberOrbitBadge(
-            isClockedIn: isClockedIn,
-            enableAnimation: widget.enableAnimations,
-          ),
-        ),
-        const SizedBox(height: 24),
-
-        // Central Current Shift Timer Card (Stationary Anchor)
-        CurrentShiftTimerCard(
-          isClockedIn: isClockedIn,
-          activeSince: status.activeSince,
-          targetClockOutUtc: status.targetClockOutUtc,
-          serverTime: status.serverTime,
-          todaySeconds: status.todaySeconds,
-          monthSeconds: status.monthSeconds,
-          monthlyGoalHours: status.monthlyGoalHours,
-          targetProgress: status.targetProgress,
-          monthProgress: status.monthProgress,
-          paceStatus: status.paceStatus,
-          enablePeriodicTimer: widget.enableAnimations,
-          isAdjustingTarget: _isUpdatingTarget,
-          onAdjustTargetDelta: (delta) =>
-              _applyTargetUpdate(deltaMinutes: delta),
-          onOpenCustomTarget: () => _openCustomTargetDialog(status),
-          onTargetReached: _handleTargetReached,
-          onViewHistory: () => RecentShiftsSheet.show(context),
-        ),
-        const SizedBox(height: 32),
-
-        // Action Buttons
-        Row(
-          children: [
-            Expanded(
-              child: ClockActionButton(
-                isClockIn: true,
-                isLoading: isLoading && !isClockedIn,
-                isEnabled: !isLoading && !isClockedIn,
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                onAction: _handleClockIn,
-              ),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: ClockActionButton(
-                isClockIn: false,
-                isLoading: isLoading && isClockedIn,
-                isEnabled: !isLoading && isClockedIn,
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                onAction: ({
-                  int? offsetMinutes,
-                  Duration? plannedDuration,
-                  String location = 'remote',
-                }) =>
-                    _handleClockOut(offsetMinutes: offsetMinutes),
-              ),
-            ),
-          ],
-        ),
-
-        // Undo recent event button (shown only within 5-min grace window)
-        if (status.latestEvent != null &&
-            status.latestEvent!.isWithinGracePeriod(now: DateTime.now())) ...[
-          const SizedBox(height: 16),
-          Center(
-            child: OutlinedButton.icon(
-              key: const Key('undo_button'),
-              icon: const Icon(Icons.undo, size: 16),
-              label: Text(
-                'Undo ${status.latestEvent!.eventType == 'clock_in' ? 'Clock In' : 'Clock Out'}',
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: const Color(0xFFFBBF24),
-                side: BorderSide(
-                  color: const Color(0xFFF59E0B).withValues(alpha: 0.45),
-                ),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
-                ),
-              ),
-              onPressed: isLoading
-                  ? null
-                  : () => _showUndoConfirmationDialog(
-                        context,
-                        status.latestEvent!,
-                      ),
-            ),
-          ),
-        ],
-
-        const SizedBox(height: 24),
-
-        // Live telemetry footer
-        LiveStatusFooter(
-          isClockedIn: isClockedIn,
-          activeLocationLabel: status.activeLocationLabel,
-          paceStatus: status.paceStatus,
-          serverTime: status.serverTime,
-          enableAnimation: widget.enableAnimations,
-        ),
-      ],
-    ),
-  ),
-);
   }
 
   void _triggerHapticIfEnabled() {
