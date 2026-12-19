@@ -15,17 +15,6 @@ Future<({String baseUrl, String token})?> _loadActiveCredentials(
 ) async {
   final env = (await storage.read(key: AppConfig.environmentKey))?.trim();
   if (env == 'demo') return null;
-  final isStaging = env == 'staging';
-
-  if (isStaging) {
-    final stagingToken =
-        (await storage.read(key: AppConfig.stagingTokenKey))?.trim() ?? '';
-    final fallbackToken =
-        (await storage.read(key: AppConfig.deviceTokenKey))?.trim() ?? '';
-    final token = stagingToken.isNotEmpty ? stagingToken : fallbackToken;
-    if (token.isEmpty) return null;
-    return (baseUrl: AppConfig.stagingApiBaseUrl, token: token);
-  }
 
   final prodUrl =
       (await storage.read(key: AppConfig.prodApiBaseUrlKey))?.trim() ?? '';

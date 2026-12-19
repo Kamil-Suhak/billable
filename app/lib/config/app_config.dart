@@ -16,10 +16,6 @@ class AppConfig {
     'API_BASE_URL',
     defaultValue: 'https://billable-api.kamilsuhak.workers.dev',
   );
-  static const String stagingApiBaseUrl = String.fromEnvironment(
-    'STAGING_API_BASE_URL',
-    defaultValue: 'https://billable-api-staging.kamilsuhak.workers.dev',
-  );
   static const String demoApiBaseUrl = 'mock://local';
   static const String demoToken = 'demo';
 
@@ -33,12 +29,8 @@ class AppConfig {
   static const String legacyPersistedNotesKey = 'local_persisted_shift_notes';
   static const String shiftReminderMinutesKey = 'shift_reminder_minutes';
   static const String environmentKey = 'selected_environment';
-  static const String stagingTokenKey = 'staging_device_auth_token';
-  static const String stagingUrlKey = 'staging_api_base_url';
   static const String prodShiftReminderKey = 'prod_shift_reminder_minutes';
-  static const String stagingShiftReminderKey = 'staging_shift_reminder_minutes';
   static const String prodVibrationsKey = 'prod_vibrations_enabled';
-  static const String stagingVibrationsKey = 'staging_vibrations_enabled';
 
   // --- Platform Method Channels ---
   static const String widgetSyncChannel = 'com.billable.app/widget_sync';

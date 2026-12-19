@@ -15,10 +15,6 @@ class AppSettings {
   final String prodToken;
   final int prodReminderMinutes;
   final bool prodVibrationsEnabled;
-  final String stagingUrl;
-  final String stagingToken;
-  final int stagingReminderMinutes;
-  final bool stagingVibrationsEnabled;
 
   const AppSettings({
     required this.baseUrl,
@@ -31,10 +27,6 @@ class AppSettings {
     this.prodToken = '',
     this.prodReminderMinutes = 0,
     this.prodVibrationsEnabled = true,
-    this.stagingUrl = AppConfig.stagingApiBaseUrl,
-    this.stagingToken = '',
-    this.stagingReminderMinutes = 0,
-    this.stagingVibrationsEnabled = true,
   });
 
   AppSettings copyWith({
@@ -48,10 +40,6 @@ class AppSettings {
     String? prodToken,
     int? prodReminderMinutes,
     bool? prodVibrationsEnabled,
-    String? stagingUrl,
-    String? stagingToken,
-    int? stagingReminderMinutes,
-    bool? stagingVibrationsEnabled,
   }) {
     return AppSettings(
       baseUrl: baseUrl ?? this.baseUrl,
@@ -65,12 +53,6 @@ class AppSettings {
       prodReminderMinutes: prodReminderMinutes ?? this.prodReminderMinutes,
       prodVibrationsEnabled:
           prodVibrationsEnabled ?? this.prodVibrationsEnabled,
-      stagingUrl: stagingUrl ?? this.stagingUrl,
-      stagingToken: stagingToken ?? this.stagingToken,
-      stagingReminderMinutes:
-          stagingReminderMinutes ?? this.stagingReminderMinutes,
-      stagingVibrationsEnabled:
-          stagingVibrationsEnabled ?? this.stagingVibrationsEnabled,
     );
   }
 }
@@ -83,8 +65,6 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
   static const String _hapticsStorageKey = AppConfig.vibrationsEnabledKey;
   static const String _reminderStorageKey = AppConfig.shiftReminderMinutesKey;
   static const String _envStorageKey = AppConfig.environmentKey;
-  static const String _stagingUrlStorageKey = AppConfig.stagingUrlKey;
-  static const String _stagingTokenStorageKey = AppConfig.stagingTokenKey;
 
   static const String _legacyGenericWorkersDevUrl =
       'https://work-hours-api.workers.dev';
@@ -101,7 +81,6 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
     final storedHaptics = await store.read(_hapticsStorageKey);
     final storedReminder = await store.read(_reminderStorageKey);
     final storedEnv = await store.read(_envStorageKey);
-    final storedStagingToken = await store.read(_stagingTokenStorageKey);
 
     final defaultUrl = store.defaultBaseUrl;
 
@@ -121,29 +100,20 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
     }
 
     final storedProdReminder = await store.read(AppConfig.prodShiftReminderKey);
-    final storedStagingReminder = await store.read(AppConfig.stagingShiftReminderKey);
     final storedProdVibrations = await store.read(AppConfig.prodVibrationsKey);
-    final storedStagingVibrations = await store.read(AppConfig.stagingVibrationsKey);
 
     final prodReminderMinutes =
         int.tryParse(storedProdReminder ?? storedReminder ?? '0') ?? 0;
-    final stagingReminderMinutes =
-        int.tryParse(storedStagingReminder ?? '0') ?? 0;
 
     final prodVibrationsEnabled =
         (storedProdVibrations ?? storedHaptics) != 'false';
-    final stagingVibrationsEnabled = storedStagingVibrations != 'false';
 
     final prodToken = (storedProdToken != null && storedProdToken.trim().isNotEmpty)
         ? storedProdToken.trim()
         : (storedToken?.trim() ?? '');
 
-    const stagingUrl = AppConfig.stagingApiBaseUrl;
-    final stagingToken = storedStagingToken?.trim() ?? '';
     final rawEnv = storedEnv?.trim();
-    final environment = (rawEnv == 'staging' || rawEnv == 'demo')
-        ? rawEnv!
-        : 'production';
+    final environment = rawEnv == 'demo' ? 'demo' : 'production';
 
     final String activeUrl;
     final String activeToken;
@@ -157,12 +127,6 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
       activeReminderMinutes = prodReminderMinutes;
       activeVibrationsEnabled = prodVibrationsEnabled;
       isConfigured = true;
-    } else if (environment == 'staging') {
-      activeUrl = stagingUrl;
-      activeToken = stagingToken;
-      activeReminderMinutes = stagingReminderMinutes;
-      activeVibrationsEnabled = stagingVibrationsEnabled;
-      isConfigured = activeToken.isNotEmpty && activeUrl.isNotEmpty;
     } else {
       activeUrl = prodUrl;
       activeToken = prodToken;
@@ -202,21 +166,14 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
       prodToken: prodToken,
       prodReminderMinutes: prodReminderMinutes,
       prodVibrationsEnabled: prodVibrationsEnabled,
-      stagingUrl: stagingUrl,
-      stagingToken: stagingToken,
-      stagingReminderMinutes: stagingReminderMinutes,
-      stagingVibrationsEnabled: stagingVibrationsEnabled,
     );
   }
 
   Future<void> saveSettings({
     required String prodToken,
-    required String stagingToken,
     required String environment,
     bool prodVibrationsEnabled = true,
-    bool stagingVibrationsEnabled = true,
     int prodShiftReminderMinutes = 0,
-    int stagingShiftReminderMinutes = 0,
     bool vibrationsEnabled = true,
     int shiftReminderMinutes = 0,
   }) async {
@@ -225,44 +182,26 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
 
     const cleanProdUrl = AppConfig.defaultApiBaseUrl;
     final cleanProdToken = prodToken.trim();
-    const cleanStagingUrl = AppConfig.stagingApiBaseUrl;
-    final cleanStagingToken = stagingToken.trim();
 
-    final cleanEnv = (environment == 'staging' || environment == 'demo')
-        ? environment
-        : 'production';
+    final cleanEnv = environment == 'demo' ? 'demo' : 'production';
     final isDemo = cleanEnv == 'demo';
-    final isStaging = cleanEnv == 'staging';
-    final activeUrl = isDemo
-        ? AppConfig.demoApiBaseUrl
-        : (isStaging ? cleanStagingUrl : cleanProdUrl);
-    final activeToken = isDemo
-        ? AppConfig.demoToken
-        : (isStaging ? cleanStagingToken : cleanProdToken);
-    final activeReminder = isStaging
-        ? stagingShiftReminderMinutes
-        : (prodShiftReminderMinutes > 0
-            ? prodShiftReminderMinutes
-            : shiftReminderMinutes);
-    final activeVibrations =
-        isStaging ? stagingVibrationsEnabled : prodVibrationsEnabled;
+    final activeUrl = isDemo ? AppConfig.demoApiBaseUrl : cleanProdUrl;
+    final activeToken = isDemo ? AppConfig.demoToken : cleanProdToken;
+    final activeReminder = prodShiftReminderMinutes > 0
+        ? prodShiftReminderMinutes
+        : shiftReminderMinutes;
+    final activeVibrations = prodVibrationsEnabled;
     final isConfigured = isDemo || (activeToken.isNotEmpty && activeUrl.isNotEmpty);
 
-    // Persist discrete environment configurations
+    // Persist environment configuration
     await store.write(_prodUrlStorageKey, cleanProdUrl);
     await store.write(_prodTokenStorageKey, cleanProdToken);
-    await store.write(_stagingUrlStorageKey, cleanStagingUrl);
-    await store.write(_stagingTokenStorageKey, cleanStagingToken);
     await store.write(_envStorageKey, cleanEnv);
 
     await store.write(
         AppConfig.prodShiftReminderKey, prodShiftReminderMinutes.toString());
-    await store.write(AppConfig.stagingShiftReminderKey,
-        stagingShiftReminderMinutes.toString());
     await store.write(
         AppConfig.prodVibrationsKey, prodVibrationsEnabled.toString());
-    await store.write(
-        AppConfig.stagingVibrationsKey, stagingVibrationsEnabled.toString());
 
     // Also persist active credentials to legacy keys for widget & background readers
     await store.write(_baseUrlStorageKey, activeUrl);
@@ -289,10 +228,6 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
         prodToken: cleanProdToken,
         prodReminderMinutes: prodShiftReminderMinutes,
         prodVibrationsEnabled: prodVibrationsEnabled,
-        stagingUrl: cleanStagingUrl,
-        stagingToken: cleanStagingToken,
-        stagingReminderMinutes: stagingShiftReminderMinutes,
-        stagingVibrationsEnabled: stagingVibrationsEnabled,
       ),
     );
   }
@@ -301,12 +236,9 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
     final current = state.value;
     await saveSettings(
       prodToken: current?.prodToken ?? '',
-      stagingToken: current?.stagingToken ?? '',
       environment: 'demo',
       prodVibrationsEnabled: current?.prodVibrationsEnabled ?? true,
-      stagingVibrationsEnabled: current?.stagingVibrationsEnabled ?? true,
       prodShiftReminderMinutes: current?.prodReminderMinutes ?? 0,
-      stagingShiftReminderMinutes: current?.stagingReminderMinutes ?? 0,
       vibrationsEnabled: current?.vibrationsEnabled ?? true,
       shiftReminderMinutes: current?.shiftReminderMinutes ?? 0,
     );

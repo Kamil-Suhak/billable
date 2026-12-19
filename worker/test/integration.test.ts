@@ -1123,8 +1123,8 @@ describe('Worker End-to-End Integration Suite', () => {
       expect(prodLocalhostRes.status).toBe(200);
       expect(prodLocalhostRes.headers.get('Access-Control-Allow-Origin')).toBeNull();
 
-      // Explicitly enabled (e.g. staging) allows localhost dev origins
-      const stagingRes = await worker.fetch(
+      // Explicitly enabled allows localhost dev origins
+      const devCorsRes = await worker.fetch(
         createRequest('/api/v1/status', {
           headers: {
             Origin: 'http://localhost:3000',
@@ -1132,8 +1132,8 @@ describe('Worker End-to-End Integration Suite', () => {
         }),
         { ...env, ALLOW_LOCALHOST_CORS: 'true' }
       );
-      expect(stagingRes.status).toBe(200);
-      expect(stagingRes.headers.get('Access-Control-Allow-Origin')).toBe('http://localhost:3000');
+      expect(devCorsRes.status).toBe(200);
+      expect(devCorsRes.headers.get('Access-Control-Allow-Origin')).toBe('http://localhost:3000');
     });
 
     it('allows localhost CORS when worker itself is served on localhost', async () => {

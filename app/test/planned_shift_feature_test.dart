@@ -271,22 +271,21 @@ void main() {
 
       expect(find.byKey(const Key('environment_selector')), findsOneWidget);
       expect(find.text('Production'), findsOneWidget);
-      expect(find.text('Staging'), findsOneWidget);
+      expect(find.text('Demo'), findsOneWidget);
+      expect(find.text('Staging'), findsNothing);
       expect(find.byKey(const Key('shift_reminder_dropdown')), findsOneWidget);
 
-      // Select Staging
-      await tester.tap(find.text('Staging'));
+      // Select Demo
+      await tester.tap(find.text('Demo'));
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('billable-api-staging'), findsOneWidget);
-      expect(find.byKey(const Key('staging_web_link')), findsOneWidget);
-      expect(find.text('Open Staging Web in Browser'), findsOneWidget);
+      expect(find.byKey(const Key('demo_mode_info_card')), findsOneWidget);
 
       // Select Production back
       await tester.tap(find.text('Production'));
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const Key('staging_web_link')), findsNothing);
+      expect(find.byKey(const Key('demo_mode_info_card')), findsNothing);
     });
   });
 }

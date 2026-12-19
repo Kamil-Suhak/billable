@@ -257,18 +257,6 @@ class _ClockScreenState extends ConsumerState<ClockScreen>
   }
 
   Widget? _buildEnvBadge(String environment) {
-    if (environment == 'staging') {
-      return const Text(
-        'STAGING',
-        key: Key('env_badge_staging'),
-        style: TextStyle(
-          fontSize: 10,
-          fontWeight: FontWeight.w700,
-          color: Color(0xFFFBBF24),
-          letterSpacing: 1.0,
-        ),
-      );
-    }
     if (environment == 'demo') {
       return const Text(
         'DEMO',

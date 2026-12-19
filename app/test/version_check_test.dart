@@ -141,7 +141,6 @@ void main() {
       FlutterSecureStorage.setMockInitialValues({
         AppConfig.environmentKey: 'production',
         AppConfig.prodDeviceTokenKey: 'test-token',
-        AppConfig.stagingTokenKey: 'test-staging',
       });
     });
 

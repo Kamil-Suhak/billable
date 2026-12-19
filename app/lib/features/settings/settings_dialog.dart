@@ -41,30 +41,6 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
   int _prodReminderMinutes = 0;
   bool _prodVibrationsEnabled = true;
 
-  String _stagingToken = '';
-  int _stagingReminderMinutes = 0;
-  bool _stagingVibrationsEnabled = true;
-
-  int get _currentReminderMinutes =>
-      _environment == 'staging' ? _stagingReminderMinutes : _prodReminderMinutes;
-  set _currentReminderMinutes(int val) {
-    if (_environment == 'staging') {
-      _stagingReminderMinutes = val;
-    } else {
-      _prodReminderMinutes = val;
-    }
-  }
-
-  bool get _currentVibrationsEnabled =>
-      _environment == 'staging' ? _stagingVibrationsEnabled : _prodVibrationsEnabled;
-  set _currentVibrationsEnabled(bool val) {
-    if (_environment == 'staging') {
-      _stagingVibrationsEnabled = val;
-    } else {
-      _prodVibrationsEnabled = val;
-    }
-  }
-
   @override
   void initState() {
     super.initState();
@@ -78,23 +54,13 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
 
   void _hydrateFromSettings(AppSettings settings) {
     _hasHydratedSettings = true;
-    _environment = (settings.environment == 'staging' ||
-            settings.environment == 'demo')
-        ? settings.environment
-        : 'production';
+    _environment = settings.environment == 'demo' ? 'demo' : 'production';
 
     _prodToken = settings.prodToken;
     _prodReminderMinutes = settings.prodReminderMinutes;
     _prodVibrationsEnabled = settings.prodVibrationsEnabled;
 
-    _stagingToken = settings.stagingToken;
-    _stagingReminderMinutes = settings.stagingReminderMinutes;
-    _stagingVibrationsEnabled = settings.stagingVibrationsEnabled;
-
-    final initialToken = _environment == 'staging'
-        ? _stagingToken
-        : (_environment == 'production' ? _prodToken : '');
-    _tokenController.text = initialToken;
+    _tokenController.text = _environment == 'production' ? _prodToken : '';
   }
 
   @override
@@ -108,15 +74,11 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
 
     if (_environment == 'production') {
       _prodToken = _tokenController.text.trim();
-    } else if (_environment == 'staging') {
-      _stagingToken = _tokenController.text.trim();
     }
 
     setState(() {
       _environment = targetEnv;
-      _tokenController.text = targetEnv == 'production'
-          ? _prodToken
-          : (targetEnv == 'staging' ? _stagingToken : '');
+      _tokenController.text = targetEnv == 'production' ? _prodToken : '';
     });
   }
 
@@ -163,24 +125,16 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
 
       if (_environment == 'production') {
         _prodToken = currentToken;
-      } else if (_environment == 'staging') {
-        _stagingToken = currentToken;
       }
 
       await ref.read(settingsProvider.notifier).saveSettings(
             prodToken: _prodToken,
-            stagingToken: _stagingToken,
             environment: _environment,
             prodVibrationsEnabled: _prodVibrationsEnabled,
-            stagingVibrationsEnabled: _stagingVibrationsEnabled,
             prodShiftReminderMinutes: _prodReminderMinutes,
-            stagingShiftReminderMinutes: _stagingReminderMinutes,
           );
 
-      final activeReminder = _environment == 'staging'
-          ? _stagingReminderMinutes
-          : _prodReminderMinutes;
-      if (activeReminder > 0) {
+      if (_prodReminderMinutes > 0) {
         await ref.read(notificationServiceProvider).requestPermissions();
       }
 
@@ -196,9 +150,8 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
         if (mounted) {
           Navigator.of(context).pop();
           final statusState = ref.read(currentStatusProvider);
-          final envName = _environment == 'demo'
-              ? 'Demo Sandbox'
-              : (_environment == 'staging' ? 'Staging' : 'Production');
+          final envName =
+              _environment == 'demo' ? 'Demo Sandbox' : 'Production';
           if (statusState.hasError) {
             final err = statusState.error;
             final msg = (err is ApiException)
@@ -282,11 +235,6 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
                       label: Text('Demo', style: TextStyle(fontSize: 12)),
                       icon: Icon(Icons.play_circle_outline, size: 15),
                     ),
-                    ButtonSegment(
-                      value: 'staging',
-                      label: Text('Staging', style: TextStyle(fontSize: 12)),
-                      icon: Icon(Icons.science, size: 15),
-                    ),
                   ],
                   selected: {_environment},
                   onSelectionChanged: _isSaving
@@ -297,10 +245,10 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
                 AnimatedSwitcher(
                   duration: const Duration(milliseconds: 250),
                   transitionBuilder: (Widget child, Animation<double> animation) {
-                    final isStaging =
-                        (child.key as ValueKey<String>?)?.value == 'staging';
+                    final isDemo =
+                        (child.key as ValueKey<String>?)?.value == 'demo';
                     final offsetTween = Tween<Offset>(
-                      begin: isStaging
+                      begin: isDemo
                           ? const Offset(0.2, 0.0)
                           : const Offset(-0.2, 0.0),
                       end: Offset.zero,
@@ -384,38 +332,6 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
                           ),
                           const SizedBox(height: 16),
                         ] else ...[
-                        if (_environment == 'staging') ...[
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: TextButton.icon(
-                              key: const Key('staging_web_link'),
-                              icon: const Icon(Icons.open_in_browser, size: 16),
-                              label: const Text(
-                                'Open Staging Web in Browser',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              style: TextButton.styleFrom(
-                                foregroundColor: const Color(0xFF34D399),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 4,
-                                  vertical: 6,
-                                ),
-                              ),
-                              onPressed: () {
-                                final uri =
-                                    Uri.tryParse(AppConfig.stagingApiBaseUrl);
-                                if (uri != null) {
-                                  launchUrl(uri,
-                                      mode: LaunchMode.externalApplication);
-                                }
-                              },
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                        ],
                         // Locked API Base URL Card
                         Container(
                           padding: const EdgeInsets.symmetric(
@@ -435,10 +351,8 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
                                   const SizedBox(width: 6),
                                   Expanded(
                                     child: Text(
-                                      _environment == 'staging'
-                                          ? 'Staging API Base URL'
-                                          : 'API Base URL',
-                                      style: const TextStyle(
+                                      'API Base URL',
+                                      style: TextStyle(
                                         fontSize: 12,
                                         fontWeight: FontWeight.w600,
                                         color: Color(0xFF94A3B8),
@@ -456,11 +370,8 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
                                     ),
                                     tooltip: 'Copy API URL',
                                     onPressed: () {
-                                      final url = _environment == 'staging'
-                                          ? AppConfig.stagingApiBaseUrl
-                                          : AppConfig.defaultApiBaseUrl;
-                                      Clipboard.setData(
-                                          ClipboardData(text: url));
+                                      Clipboard.setData(const ClipboardData(
+                                          text: AppConfig.defaultApiBaseUrl));
                                       ScaffoldMessenger.of(context)
                                           .showSnackBar(
                                         const SnackBar(
@@ -475,11 +386,9 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
                                 ],
                               ),
                               const SizedBox(height: 4),
-                              SelectableText(
-                                _environment == 'staging'
-                                    ? AppConfig.stagingApiBaseUrl
-                                    : AppConfig.defaultApiBaseUrl,
-                                style: const TextStyle(
+                              const SelectableText(
+                                AppConfig.defaultApiBaseUrl,
+                                style: TextStyle(
                                   fontSize: 12,
                                   fontFamily: 'monospace',
                                   color: Color(0xFFE2E8F0),
@@ -497,9 +406,7 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
                             _hasUserEdited = true;
                           }),
                           decoration: InputDecoration(
-                            labelText: _environment == 'staging'
-                                ? 'Bearer Token (Staging)'
-                                : 'Device Bearer Token',
+                            labelText: 'Device Bearer Token',
                             hintText: '64-char hex token',
                             border: const OutlineInputBorder(),
                             suffixIcon: Row(
@@ -538,7 +445,7 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
                         ],
                         DropdownButtonFormField<int>(
                           key: const Key('shift_reminder_dropdown'),
-                          initialValue: _currentReminderMinutes,
+                          initialValue: _prodReminderMinutes,
                           decoration: const InputDecoration(
                             labelText: 'Target End Reminder',
                             border: OutlineInputBorder(),
@@ -561,7 +468,7 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
                               : (val) {
                                   if (val != null) {
                                     setState(
-                                        () => _currentReminderMinutes = val);
+                                        () => _prodReminderMinutes = val);
                                   }
                                 },
                         ),
@@ -574,11 +481,11 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
                               style: TextStyle(
                                   fontSize: 14, fontWeight: FontWeight.w600),
                             ),
-                            value: _currentVibrationsEnabled,
+                            value: _prodVibrationsEnabled,
                             onChanged: _isSaving
                                 ? null
                                 : (val) => setState(
-                                    () => _currentVibrationsEnabled = val),
+                                    () => _prodVibrationsEnabled = val),
                             activeTrackColor: const Color(0xFF10B981),
                           ),
                         ],

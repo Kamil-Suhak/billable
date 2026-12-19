@@ -6,7 +6,7 @@ Personal single-user work hours tracker (`v1.3.3`) built with Flutter (Android, 
 
 - `app/` — Flutter client (`flutter_riverpod`, Android + Web)
 - `worker/` — Cloudflare Worker API, D1 migrations, R2 report generators, Vitest suite
-- `bruno/` — Bruno API collection (`local`, `staging`, and `production` environments covering `/api/v1/*`)
+- `bruno/` — Bruno API collection (`local` and `production` environments covering `/api/v1/*`)
 - `screenshots/` — UI screenshots
 
 ## Contract Profile Schema

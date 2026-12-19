@@ -3,7 +3,7 @@
  * Direct D1 shift management CLI for Billable.
  *
  * Usage:
- *   node scripts/shifts.mjs list [--limit 20] [--staging|--local]
+ *   node scripts/shifts.mjs list [--limit 20] [--local]
  *   node scripts/shifts.mjs add --in "2026-11-10 08:00" --out "2026-11-10 10:00" --reason "..." [--location remote|in-office] [--apply]
  *   node scripts/shifts.mjs edit --id <eventId> [--in "..."] [--out "..."] [--location remote|in-office] [--reason "..."] [--apply]
  *   node scripts/shifts.mjs close --out "2026-11-10 12:00" [--reason "..."] [--location remote|in-office] [--apply]
@@ -49,7 +49,6 @@ Commands:
   delete  Delete a shift (or open clock_in) and resync work_state
 
 Target flags (default: production remote DB "work-hours-prod"):
-  --staging         Target staging DB ("work-hours-staging" via --env staging)
   --local           Target local Wrangler D1 state instead of --remote
   --user <id>       User ID (default: "${DEFAULT_USER_ID}")
   --apply           Execute SQL writes (without --apply, prints dry-run SQL only)
@@ -253,14 +252,11 @@ function parseWranglerJson(stdout) {
 
 function runWranglerSql(sql, targetOpts) {
   const wranglerBin = resolveWranglerBin();
-  const dbName = targetOpts.staging ? 'work-hours-staging' : 'work-hours-prod';
+  const dbName = 'work-hours-prod';
   // Use --command instead of --file so --remote executes via /query (returning rows + meta.changes)
   // rather than the interactive R2 bulk-import flow that prints progress spinners to stdout.
   const compactSql = sql.replaceAll('\r\n', ' ').replaceAll('\n', ' ').trim();
   const args = [wranglerBin, 'd1', 'execute', dbName];
-  if (targetOpts.staging) {
-    args.push('--env', 'staging');
-  }
   args.push(targetOpts.local ? '--local' : '--remote');
   args.push('--yes', '--json', `--command=${compactSql}`);
 
@@ -384,9 +380,8 @@ function validateShiftBounds(startDate, endDate, force) {
 }
 
 function targetLabel(opts) {
-  const db = opts.staging ? 'work-hours-staging' : 'work-hours-prod';
   const mode = opts.local ? 'local' : 'remote';
-  return `${db} (${mode})`;
+  return `work-hours-prod (${mode})`;
 }
 
 function executeOrPrintDryRun(
@@ -706,7 +701,7 @@ function handleDelete(snapshot, flags, opts) {
 }
 
 function parseCliArgs(argv) {
-  const BOOLEAN_FLAGS = new Set(['staging', 'local', 'apply', 'force', 'help', 'h']);
+  const BOOLEAN_FLAGS = new Set(['local', 'apply', 'force', 'help', 'h']);
   const VALUE_FLAGS = new Set(['user', 'id', 'in', 'out', 'location', 'reason', 'limit']);
   const flags = {};
   let command = null;
@@ -761,7 +756,6 @@ function main() {
   }
 
   const opts = {
-    staging: Boolean(flags.staging),
     local: Boolean(flags.local),
     apply: Boolean(flags.apply),
     user: flags.user ? String(flags.user).trim() : DEFAULT_USER_ID,

@@ -456,7 +456,7 @@ const ASSET_SECURITY_CSP = [
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' data: https://fonts.gstatic.com",
   "img-src 'self' data: blob:",
-  "connect-src 'self' https://www.gstatic.com https://fonts.gstatic.com https://billable-api.kamilsuhak.workers.dev https://billable-api-staging.kamilsuhak.workers.dev",
+  "connect-src 'self' https://www.gstatic.com https://fonts.gstatic.com https://billable-api.kamilsuhak.workers.dev",
   "worker-src 'self' blob:",
   "object-src 'none'",
   "base-uri 'self'",
