@@ -130,6 +130,10 @@ class FloatingCardActivity : ComponentActivity() {
         const val EXTRA_LOCATION = "com.billable.app.EXTRA_LOCATION"
         const val EXTRA_TODAY_SECONDS = "com.billable.app.EXTRA_TODAY_SECONDS"
 
+        private const val MOCK_KEY_ACTIVE_SINCE_MS = "demo_active_since_ms"
+        private const val MOCK_KEY_TARGET_END_MS = "demo_target_end_ms"
+        private const val MOCK_KEY_LOCATION = "demo_location"
+
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val httpClient = OkHttpClient.Builder()
             .connectTimeout(5, TimeUnit.SECONDS)
@@ -277,10 +281,55 @@ class FloatingCardActivity : ComponentActivity() {
         return baseUrl to token
     }
 
+    private fun readMockSnapshot(): FloatingCardSnapshot {
+        val prefs = getSharedPreferences(WorkHoursWidgetReceiver.PREFS_NAME, Context.MODE_PRIVATE)
+        val isClockedIn = prefs.getBoolean(WorkHoursWidgetReceiver.KEY_IS_CLOCKED_IN, false)
+        val activeSince = prefs.getLong(MOCK_KEY_ACTIVE_SINCE_MS, -1L).takeIf { isClockedIn && it > 0L }
+        val targetEnd = prefs.getLong(MOCK_KEY_TARGET_END_MS, -1L).takeIf { isClockedIn && it > 0L }
+        val location = prefs.getString(MOCK_KEY_LOCATION, null)?.takeIf { isClockedIn && it.isNotBlank() }
+        val todaySeconds = if (activeSince != null) {
+            ((System.currentTimeMillis() - activeSince) / 1000L).toInt().coerceAtLeast(0)
+        } else {
+            0
+        }
+        return FloatingCardSnapshot(
+            isClockedIn = isClockedIn,
+            activeSinceMs = activeSince,
+            targetEndMs = targetEnd,
+            location = location,
+            todaySeconds = todaySeconds,
+        )
+    }
+
+    private fun saveMockSnapshot(snapshot: FloatingCardSnapshot) {
+        val prefs = getSharedPreferences(WorkHoursWidgetReceiver.PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().apply {
+            putBoolean(WorkHoursWidgetReceiver.KEY_IS_CLOCKED_IN, snapshot.isClockedIn)
+            if (snapshot.isClockedIn && snapshot.activeSinceMs != null) {
+                putLong(MOCK_KEY_ACTIVE_SINCE_MS, snapshot.activeSinceMs)
+            } else {
+                remove(MOCK_KEY_ACTIVE_SINCE_MS)
+            }
+            if (snapshot.isClockedIn && snapshot.targetEndMs != null) {
+                putLong(MOCK_KEY_TARGET_END_MS, snapshot.targetEndMs)
+            } else {
+                remove(MOCK_KEY_TARGET_END_MS)
+            }
+            if (snapshot.isClockedIn && !snapshot.location.isNullOrBlank()) {
+                putString(MOCK_KEY_LOCATION, snapshot.location)
+            } else {
+                remove(MOCK_KEY_LOCATION)
+            }
+        }.apply()
+    }
+
     private suspend fun fetchAuthoritativeStatus(): Result<FloatingCardSnapshot?> =
         withContext(Dispatchers.IO) {
             val creds = readCredentials() ?: return@withContext Result.success(null)
             val (baseUrl, token) = creds
+            if (baseUrl == WorkHoursWidgetReceiver.MOCK_BASE_URL) {
+                return@withContext Result.success(readMockSnapshot())
+            }
             val liveRequest = Request.Builder()
                 .url("$baseUrl/api/v1/live")
                 .get()
@@ -309,6 +358,19 @@ class FloatingCardActivity : ComponentActivity() {
             val creds = readCredentials()
                 ?: return@withContext Result.failure(IllegalStateException("Setup required"))
             val (baseUrl, token) = creds
+            if (baseUrl == WorkHoursWidgetReceiver.MOCK_BASE_URL) {
+                val nowMs = System.currentTimeMillis()
+                val snapshot = FloatingCardSnapshot(
+                    isClockedIn = true,
+                    activeSinceMs = nowMs,
+                    targetEndMs = targetMinutes?.takeIf { it > 0 }?.let { nowMs + it * 60_000L },
+                    location = location,
+                    todaySeconds = 0,
+                )
+                saveMockSnapshot(snapshot)
+                syncNativeSurfaces(snapshot)
+                return@withContext Result.success(snapshot)
+            }
             val payload = JSONObject().apply {
                 put("requestId", UUID.randomUUID().toString())
                 put("source", "android_widget")
@@ -334,6 +396,12 @@ class FloatingCardActivity : ComponentActivity() {
             val creds = readCredentials()
                 ?: return@withContext Result.failure(IllegalStateException("Setup required"))
             val (baseUrl, token) = creds
+            if (baseUrl == WorkHoursWidgetReceiver.MOCK_BASE_URL) {
+                val snapshot = FloatingCardSnapshot(isClockedIn = false)
+                saveMockSnapshot(snapshot)
+                syncNativeSurfaces(snapshot)
+                return@withContext Result.success(snapshot)
+            }
             val payload = JSONObject().apply {
                 put("requestId", UUID.randomUUID().toString())
                 put("source", "android_widget")
@@ -366,6 +434,30 @@ class FloatingCardActivity : ComponentActivity() {
             val creds = readCredentials()
                 ?: return@withContext Result.failure(IllegalStateException("Setup required"))
             val (baseUrl, token) = creds
+            if (baseUrl == WorkHoursWidgetReceiver.MOCK_BASE_URL) {
+                val current = readMockSnapshot()
+                if (!current.isClockedIn) {
+                    return@withContext Result.failure(IllegalStateException("Not clocked in"))
+                }
+                val activeSince = current.activeSinceMs ?: System.currentTimeMillis()
+                val newTarget = when {
+                    payload.has("deltaMinutes") -> {
+                        val base = current.targetEndMs ?: (activeSince + 8 * 3600_000L)
+                        (base + payload.optInt("deltaMinutes") * 60_000L)
+                            .coerceAtLeast(activeSince + 15 * 60_000L)
+                    }
+                    payload.has("targetMinutes") && payload.isNull("targetMinutes") -> null
+                    payload.has("targetMinutes") -> {
+                        val mins = payload.optInt("targetMinutes")
+                        if (mins > 0) activeSince + mins * 60_000L else null
+                    }
+                    else -> current.targetEndMs
+                }
+                val updated = current.copy(targetEndMs = newTarget)
+                saveMockSnapshot(updated)
+                syncNativeSurfaces(updated)
+                return@withContext Result.success(updated)
+            }
             val request = Request.Builder()
                 .url("$baseUrl/api/v1/shift/target")
                 .patch(payload.toString().toRequestBody(JSON_MEDIA_TYPE))

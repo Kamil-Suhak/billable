@@ -60,6 +60,7 @@ class WorkHoursWidgetReceiver : AppWidgetProvider() {
         const val KEY_TOKEN_ENCRYPTED = "device_token_enc"
         const val KEY_HAPTICS = "vibrations_enabled"
         const val KEY_IS_CLOCKED_IN = "is_clocked_in"
+        const val MOCK_BASE_URL = "mock://local"
         private const val TAG = "WorkHoursWidget"
         private const val KEY_INTERNAL_SECRET = "widget_internal_secret"
         private const val EXTRA_INTERNAL_SECRET = "com.billable.app.EXTRA_INTERNAL_SECRET"
@@ -350,6 +351,24 @@ class WorkHoursWidgetReceiver : AppWidgetProvider() {
                 val baseUrl = prefs.getString(KEY_API_URL, null)?.trim()?.trimEnd('/')
                 val token = loadDeviceToken(context).trim()
 
+                if (baseUrl == MOCK_BASE_URL) {
+                    val isClockedIn = operation == "clock-in"
+                    prefs.edit().putBoolean(KEY_IS_CLOCKED_IN, isClockedIn).apply()
+                    val nowMs = System.currentTimeMillis()
+                    BillableLiveUpdateSync.sync(
+                        context = context.applicationContext,
+                        isClockedIn = isClockedIn,
+                        activeSinceMs = if (isClockedIn) nowMs else null,
+                        targetEndMs = if (isClockedIn) nowMs + 8 * 3600_000L else null,
+                        location = if (isClockedIn) "remote" else null,
+                    )
+                    val syncTime = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+                    withContext(Dispatchers.Main) {
+                        updateAllWidgets(context, isClockedIn, "Demo $syncTime")
+                    }
+                    return@launch
+                }
+
                 if (baseUrl.isNullOrEmpty() || token.isEmpty()) {
                     withContext(Dispatchers.Main) {
                         updateAllWidgets(context, isClockedIn = null, syncText = "Setup")
@@ -466,6 +485,15 @@ class WorkHoursWidgetReceiver : AppWidgetProvider() {
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 val baseUrl = prefs.getString(KEY_API_URL, null)?.trim()?.trimEnd('/')
                 val token = loadDeviceToken(context).trim()
+
+                if (baseUrl == MOCK_BASE_URL) {
+                    val isClockedIn = prefs.getBoolean(KEY_IS_CLOCKED_IN, false)
+                    val syncTime = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+                    withContext(Dispatchers.Main) {
+                        updateAllWidgets(context, isClockedIn, "Demo $syncTime")
+                    }
+                    return@launch
+                }
 
                 if (baseUrl.isNullOrEmpty() || token.isEmpty()) {
                     withContext(Dispatchers.Main) {
