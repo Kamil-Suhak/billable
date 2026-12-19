@@ -35,7 +35,6 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
   bool _hasHydratedSettings = false;
   bool _hasUserEdited = false;
   String _environment = 'production';
-  Future<LiveUpdatePromotionState>? _liveUpdatePromotionFuture;
 
   String _prodToken = '';
   int _prodReminderMinutes = 0;
@@ -74,7 +73,6 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
     if (settings != null) {
       _hydrateFromSettings(settings);
     }
-    _refreshLiveUpdatePromotion();
   }
 
   void _hydrateFromSettings(AppSettings settings) {
@@ -95,21 +93,9 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
     _tokenController.text = initialToken;
   }
 
-  void _refreshLiveUpdatePromotion() {
-    final liveUpdates = ref.read(liveUpdateServiceProvider);
-    if (liveUpdates.isSupportedPlatform) {
-      _liveUpdatePromotionFuture = liveUpdates.getPromotionState();
-    }
-  }
-
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && mounted) {
-      final liveUpdates = ref.read(liveUpdateServiceProvider);
-      if (liveUpdates.isSupportedPlatform) {
-        setState(_refreshLiveUpdatePromotion);
-      }
-    }
+    // Lifecycle hook retained for future foreground refreshes.
   }
 
   void _switchEnvironment(String targetEnv) {
@@ -633,62 +619,19 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
 
   Widget _buildLiveUpdatesSection(BuildContext context) {
     final liveUpdates = ref.read(liveUpdateServiceProvider);
-    final future =
-        _liveUpdatePromotionFuture ?? liveUpdates.getPromotionState();
     final hasToken = _tokenController.text.trim().isNotEmpty;
 
     return Column(
       key: const Key('live_updates_settings_section'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        FutureBuilder<LiveUpdatePromotionState>(
-          future: future,
-          builder: (context, snapshot) {
-            final isChecking =
-                snapshot.connectionState == ConnectionState.waiting &&
-                    !snapshot.hasData;
-            final promoted = snapshot.data?.effectivePromoted ?? false;
-            final statusColor = isChecking
-                ? const Color(0xFF94A3B8)
-                : (promoted
-                    ? const Color(0xFF10B981)
-                    : const Color(0xFFFBBF24));
-            final statusText = isChecking
-                ? 'Checking'
-                : (promoted ? 'Promoted' : 'Not promoted');
-
-            return Row(
-              children: [
-                const Text(
-                  'Live Updates',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFFF8FAFC),
-                  ),
-                ),
-                const Spacer(),
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    color: statusColor,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  statusText,
-                  key: const Key('live_updates_promotion_status'),
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: statusColor,
-                  ),
-                ),
-              ],
-            );
-          },
+        const Text(
+          'Live Updates',
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            color: Color(0xFFF8FAFC),
+          ),
         ),
         const SizedBox(height: 8),
         Wrap(

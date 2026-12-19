@@ -33,6 +33,7 @@ import android.content.BroadcastReceiver.PendingResult
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import android.util.Log
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -59,6 +60,7 @@ class WorkHoursWidgetReceiver : AppWidgetProvider() {
         const val KEY_TOKEN_ENCRYPTED = "device_token_enc"
         const val KEY_HAPTICS = "vibrations_enabled"
         const val KEY_IS_CLOCKED_IN = "is_clocked_in"
+        private const val TAG = "WorkHoursWidget"
         private const val KEY_INTERNAL_SECRET = "widget_internal_secret"
         private const val EXTRA_INTERNAL_SECRET = "com.billable.app.EXTRA_INTERNAL_SECRET"
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
@@ -345,8 +347,8 @@ class WorkHoursWidgetReceiver : AppWidgetProvider() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                val baseUrl = prefs.getString(KEY_API_URL, null)?.trim()
-                val token = loadDeviceToken(context)
+                val baseUrl = prefs.getString(KEY_API_URL, null)?.trim()?.trimEnd('/')
+                val token = loadDeviceToken(context).trim()
 
                 if (baseUrl.isNullOrEmpty() || token.isEmpty()) {
                     withContext(Dispatchers.Main) {
@@ -374,8 +376,10 @@ class WorkHoursWidgetReceiver : AppWidgetProvider() {
                         handleWidgetStateResponse(context, prefs, response, errorSyncText = "Err")
                     }
                 } catch (e: Exception) {
+                    Log.w(TAG, "Widget $operation failed", e)
+                    val lastKnown = if (prefs.contains(KEY_IS_CLOCKED_IN)) prefs.getBoolean(KEY_IS_CLOCKED_IN, false) else null
                     withContext(Dispatchers.Main) {
-                        updateAllWidgets(context, isClockedIn = null, syncText = "Err")
+                        updateAllWidgets(context, isClockedIn = lastKnown, syncText = "Offline")
                     }
                 }
             } finally {
@@ -391,9 +395,12 @@ class WorkHoursWidgetReceiver : AppWidgetProvider() {
         errorSyncText: String
     ) {
         val responseBody = response.body?.string()
+        val lastKnown = if (prefs.contains(KEY_IS_CLOCKED_IN)) prefs.getBoolean(KEY_IS_CLOCKED_IN, false) else null
         if (!response.isSuccessful || responseBody.isNullOrBlank()) {
+            Log.w(TAG, "Widget HTTP ${response.code}: ${responseBody?.take(200)}")
+            val errLabel = if (!response.isSuccessful) "$errorSyncText ${response.code}" else errorSyncText
             withContext(Dispatchers.Main) {
-                updateAllWidgets(context, isClockedIn = null, syncText = errorSyncText)
+                updateAllWidgets(context, isClockedIn = lastKnown, syncText = errLabel)
             }
             return
         }
@@ -401,7 +408,7 @@ class WorkHoursWidgetReceiver : AppWidgetProvider() {
         val json = JSONObject(responseBody)
         if (!json.has("state")) {
             withContext(Dispatchers.Main) {
-                updateAllWidgets(context, isClockedIn = null, syncText = errorSyncText)
+                updateAllWidgets(context, isClockedIn = lastKnown, syncText = errorSyncText)
             }
             return
         }
@@ -409,7 +416,7 @@ class WorkHoursWidgetReceiver : AppWidgetProvider() {
         val state = json.optString("state", "")
         if (state != "clocked_in" && state != "clocked_out") {
             withContext(Dispatchers.Main) {
-                updateAllWidgets(context, isClockedIn = null, syncText = errorSyncText)
+                updateAllWidgets(context, isClockedIn = lastKnown, syncText = errorSyncText)
             }
             return
         }
@@ -418,12 +425,12 @@ class WorkHoursWidgetReceiver : AppWidgetProvider() {
         prefs.edit().putBoolean(KEY_IS_CLOCKED_IN, isClockedIn).apply()
         val syncTime = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
 
-        val activeSinceMs = json.optString("activeSince", "").takeIf { it.isNotBlank() }?.let(::parseIsoMs)
-        val targetEndMs = json.optString("targetClockOutUtc", "").takeIf { it.isNotBlank() }?.let(::parseIsoMs)
+        val activeSinceMs = optNullableString(json, "activeSince")?.let(::parseIsoMs)
+        val targetEndMs = optNullableString(json, "targetClockOutUtc")?.let(::parseIsoMs)
         val latest = json.optJSONObject("latestEvent")
-        val location = json.optString("activeLocation", "").takeIf { it.isNotBlank() }
-            ?: latest?.optString("location", "")?.takeIf {
-                it.isNotBlank() && isClockedIn && latest.optString("eventType") == "clock_in"
+        val location = optNullableString(json, "activeLocation")
+            ?: latest?.let { optNullableString(it, "location") }?.takeIf {
+                isClockedIn && optNullableString(latest, "eventType") == "clock_in"
             }
         val targetProgress = if (json.has("targetProgress") && !json.isNull("targetProgress")) {
             json.optDouble("targetProgress").takeIf { it.isFinite() }
@@ -444,6 +451,11 @@ class WorkHoursWidgetReceiver : AppWidgetProvider() {
         }
     }
 
+    private fun optNullableString(json: JSONObject, key: String): String? {
+        if (json.isNull(key)) return null
+        return json.optString(key, "").trim().takeIf { it.isNotEmpty() }
+    }
+
     private fun parseIsoMs(raw: String): Long? {
         return runCatching { Instant.parse(raw.trim()).toEpochMilli() }.getOrNull()
     }
@@ -452,8 +464,8 @@ class WorkHoursWidgetReceiver : AppWidgetProvider() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                val baseUrl = prefs.getString(KEY_API_URL, null)?.trim()
-                val token = loadDeviceToken(context)
+                val baseUrl = prefs.getString(KEY_API_URL, null)?.trim()?.trimEnd('/')
+                val token = loadDeviceToken(context).trim()
 
                 if (baseUrl.isNullOrEmpty() || token.isEmpty()) {
                     withContext(Dispatchers.Main) {
@@ -475,8 +487,10 @@ class WorkHoursWidgetReceiver : AppWidgetProvider() {
                         handleWidgetStateResponse(context, prefs, response, errorSyncText = "Err")
                     }
                 } catch (e: Exception) {
+                    Log.w(TAG, "Widget status refresh failed", e)
+                    val lastKnown = if (prefs.contains(KEY_IS_CLOCKED_IN)) prefs.getBoolean(KEY_IS_CLOCKED_IN, false) else null
                     withContext(Dispatchers.Main) {
-                        updateAllWidgets(context, isClockedIn = null, syncText = "Offline")
+                        updateAllWidgets(context, isClockedIn = lastKnown, syncText = "Offline")
                     }
                 }
             } finally {

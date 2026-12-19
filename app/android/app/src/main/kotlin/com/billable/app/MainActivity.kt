@@ -24,11 +24,58 @@ import android.Manifest
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.pm.PackageManager
+import android.os.Bundle
 import androidx.core.content.ContextCompat
 
 class MainActivity: FlutterActivity() {
+    companion object {
+        private const val EXTRA_LIVE_UPDATE_ROUTE = "com.ttechapp.live_updates.ROUTE"
+        private const val EXTRA_LIVE_UPDATE_ACTION_ID = "com.ttechapp.live_updates.ACTION_ID"
+        private const val ROUTE_FLOATING_CARD = "/floating-card"
+        private const val ACTION_DETAILS = "details"
+    }
+
     private val CHANNEL = "com.billable.app/widget_sync"
     private val NOTIFICATION_CHANNEL = "com.billable.app/notifications"
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (interceptFloatingCardIntent(intent, coldStart = true)) {
+            return
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        if (interceptFloatingCardIntent(intent, coldStart = false)) {
+            return
+        }
+        super.onNewIntent(intent)
+    }
+
+    /**
+     * When the user taps the Live Update notification body or its "Details" action,
+     * `live_updates` routes through MainActivity's launcher PendingIntent. Immediately
+     * hand off to the translucent FloatingCardActivity and step out of the foreground
+     * so the card floats over whatever app or screen was previously visible.
+     */
+    private fun interceptFloatingCardIntent(intent: Intent?, coldStart: Boolean): Boolean {
+        if (intent == null) return false
+        val route = intent.getStringExtra(EXTRA_LIVE_UPDATE_ROUTE)
+        val actionId = intent.getStringExtra(EXTRA_LIVE_UPDATE_ACTION_ID)
+        if (route == ROUTE_FLOATING_CARD || actionId == ACTION_DETAILS) {
+            intent.removeExtra(EXTRA_LIVE_UPDATE_ROUTE)
+            intent.removeExtra(EXTRA_LIVE_UPDATE_ACTION_ID)
+            intent.data = null
+            startActivity(FloatingCardActivity.createLaunchIntent(this))
+            if (coldStart) {
+                finish()
+            } else {
+                moveTaskToBack(true)
+            }
+            return true
+        }
+        return false
+    }
 
     override fun configureFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)

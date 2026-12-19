@@ -239,7 +239,7 @@ void main() {
       });
     });
 
-    testWidgets('shows Promoted status and triggers Notification Settings + Preview Floating Card',
+    testWidgets('shows Live Updates section and triggers Notification Settings + Preview Floating Card',
         (tester) async {
       final fakeLiveUpdates = _FakeLiveUpdateService(
         supported: true,
@@ -286,7 +286,8 @@ void main() {
 
       expect(find.byKey(const Key('live_updates_settings_section')), findsOneWidget);
       expect(find.text('Live Updates'), findsOneWidget);
-      expect(find.text('Promoted'), findsOneWidget);
+      expect(find.text('Promoted'), findsNothing);
+      expect(find.text('Not promoted'), findsNothing);
 
       await tester.ensureVisible(
         find.byKey(const Key('live_updates_open_settings_button')),
@@ -302,32 +303,6 @@ void main() {
       await tester.pump();
       expect(fakeLiveUpdates.openFloatingCardCount, 1);
       expect(fakeLiveUpdates.lastFloatingCardStatus?.isClockedIn, isTrue);
-    });
-
-    testWidgets('shows Not promoted when active shift is not promoted', (tester) async {
-      final fakeLiveUpdates = _FakeLiveUpdateService(
-        supported: true,
-        promotionState: const LiveUpdatePromotionState(
-          isSupported: true,
-          canPostPromoted: true,
-          isPromoted: false,
-          hasActiveUpdate: true,
-        ),
-      );
-
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            liveUpdateServiceProvider.overrideWithValue(fakeLiveUpdates),
-          ],
-          child: const MaterialApp(
-            home: Scaffold(body: SettingsDialog()),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      expect(find.text('Not promoted'), findsOneWidget);
     });
 
     testWidgets('disables Preview Floating Card when device token is empty', (tester) async {

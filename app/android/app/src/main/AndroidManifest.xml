@@ -35,7 +35,7 @@
             android:name=".ui.overlay.FloatingCardActivity"
             android:exported="false"
             android:theme="@style/Theme.FloatingSheet"
-            android:taskAffinity=""
+            android:taskAffinity="com.billable.app.overlay"
             android:excludeFromRecents="true"
             android:autoRemoveFromRecents="true"
             android:launchMode="singleInstance"
