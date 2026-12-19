@@ -20,6 +20,8 @@ class AppConfig {
     'STAGING_API_BASE_URL',
     defaultValue: 'https://billable-api-staging.kamilsuhak.workers.dev',
   );
+  static const String demoApiBaseUrl = 'mock://local';
+  static const String demoToken = 'demo';
 
   // --- Secure Storage Keys ---
   static const String deviceTokenKey = 'device_auth_token';

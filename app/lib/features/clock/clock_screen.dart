@@ -168,8 +168,8 @@ class _ClockScreenState extends ConsumerState<ClockScreen>
   Widget build(BuildContext context) {
     final statusAsync = ref.watch(currentStatusProvider);
     final isLoading = statusAsync.isLoading;
-    final isStaging =
-        ref.watch(settingsProvider).value?.environment == 'staging';
+    final environment =
+        ref.watch(settingsProvider).value?.environment ?? 'production';
     _syncGracePeriodTicker(statusAsync.value);
 
     ref.listen<AsyncValue<WorkStatus>>(currentStatusProvider, (previous, next) {
@@ -202,8 +202,8 @@ class _ClockScreenState extends ConsumerState<ClockScreen>
 
     return Scaffold(
       appBar: isDesktop
-          ? _buildDesktopAppBar(context, isLoading, isStaging)
-          : _buildMobileAppBar(context, isLoading, isStaging),
+          ? _buildDesktopAppBar(context, isLoading, environment)
+          : _buildMobileAppBar(context, isLoading, environment),
       body: RefreshIndicator(
         onRefresh: () =>
             ref.read(currentStatusProvider.notifier).refreshStatus(),
@@ -256,11 +256,40 @@ class _ClockScreenState extends ConsumerState<ClockScreen>
     );
   }
 
+  Widget? _buildEnvBadge(String environment) {
+    if (environment == 'staging') {
+      return const Text(
+        'STAGING',
+        key: Key('env_badge_staging'),
+        style: TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+          color: Color(0xFFFBBF24),
+          letterSpacing: 1.0,
+        ),
+      );
+    }
+    if (environment == 'demo') {
+      return const Text(
+        'DEMO',
+        key: Key('env_badge_demo'),
+        style: TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+          color: Color(0xFF38BDF8),
+          letterSpacing: 1.0,
+        ),
+      );
+    }
+    return null;
+  }
+
   PreferredSizeWidget _buildDesktopAppBar(
     BuildContext context,
     bool isLoading,
-    bool isStaging,
+    String environment,
   ) {
+    final badge = _buildEnvBadge(environment);
     return AppBar(
       leading: IconButton(
         icon: const Icon(Icons.assessment_outlined),
@@ -271,24 +300,16 @@ class _ClockScreenState extends ConsumerState<ClockScreen>
           );
         },
       ),
-      title: isStaging
-          ? const Column(
+      title: badge != null
+          ? Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
+                const Text(
                   'Billable',
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
                 ),
-                Text(
-                  'STAGING',
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                    color: Color(0xFFFBBF24),
-                    letterSpacing: 1.0,
-                  ),
-                ),
+                badge,
               ],
             )
           : const Text(
@@ -317,8 +338,9 @@ class _ClockScreenState extends ConsumerState<ClockScreen>
   PreferredSizeWidget _buildMobileAppBar(
     BuildContext context,
     bool isLoading,
-    bool isStaging,
+    String environment,
   ) {
+    final badge = _buildEnvBadge(environment);
     return AppBar(
       backgroundColor: const Color(0xFF0F172A),
       surfaceTintColor: Colors.transparent,
@@ -338,17 +360,9 @@ class _ClockScreenState extends ConsumerState<ClockScreen>
               color: Color(0xFFF8FAFC),
             ),
           ),
-          if (isStaging) ...[
+          if (badge != null) ...[
             const SizedBox(width: 8),
-            const Text(
-              'STAGING',
-              style: TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.w700,
-                color: Color(0xFFFBBF24),
-                letterSpacing: 1.0,
-              ),
-            ),
+            badge,
           ],
         ],
       ),
@@ -846,6 +860,21 @@ class _ClockScreenState extends ConsumerState<ClockScreen>
                   style: OutlinedButton.styleFrom(
                     foregroundColor: const Color(0xFF38BDF8),
                     side: const BorderSide(color: Color(0xFF38BDF8)),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                  ),
+                ),
+                TextButton.icon(
+                  key: const Key('try_demo_mode_button'),
+                  onPressed: () async {
+                    await ref.read(settingsProvider.notifier).enterDemoMode();
+                    ref.invalidate(currentStatusProvider);
+                    ref.invalidate(shiftsProvider);
+                  },
+                  icon: const Icon(Icons.play_circle_outline),
+                  label: const Text('Try Demo Mode'),
+                  style: TextButton.styleFrom(
+                    foregroundColor: const Color(0xFF34D399),
                     padding:
                         const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
                   ),

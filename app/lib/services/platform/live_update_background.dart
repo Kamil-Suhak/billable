@@ -14,6 +14,7 @@ Future<({String baseUrl, String token})?> _loadActiveCredentials(
   FlutterSecureStorage storage,
 ) async {
   final env = (await storage.read(key: AppConfig.environmentKey))?.trim();
+  if (env == 'demo') return null;
   final isStaging = env == 'staging';
 
   if (isStaging) {

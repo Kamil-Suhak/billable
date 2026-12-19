@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../api/mock_api_client.dart';
 import '../../api/models.dart';
 import '../../config/app_config.dart';
 import '../../services/platform/platform_services.dart';
@@ -77,8 +78,10 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
 
   void _hydrateFromSettings(AppSettings settings) {
     _hasHydratedSettings = true;
-    _environment =
-        (settings.environment == 'staging') ? 'staging' : 'production';
+    _environment = (settings.environment == 'staging' ||
+            settings.environment == 'demo')
+        ? settings.environment
+        : 'production';
 
     _prodToken = settings.prodToken;
     _prodReminderMinutes = settings.prodReminderMinutes;
@@ -88,8 +91,9 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
     _stagingReminderMinutes = settings.stagingReminderMinutes;
     _stagingVibrationsEnabled = settings.stagingVibrationsEnabled;
 
-    final initialToken =
-        _environment == 'staging' ? _stagingToken : _prodToken;
+    final initialToken = _environment == 'staging'
+        ? _stagingToken
+        : (_environment == 'production' ? _prodToken : '');
     _tokenController.text = initialToken;
   }
 
@@ -104,14 +108,15 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
 
     if (_environment == 'production') {
       _prodToken = _tokenController.text.trim();
-    } else {
+    } else if (_environment == 'staging') {
       _stagingToken = _tokenController.text.trim();
     }
 
     setState(() {
       _environment = targetEnv;
-      _tokenController.text =
-          targetEnv == 'production' ? _prodToken : _stagingToken;
+      _tokenController.text = targetEnv == 'production'
+          ? _prodToken
+          : (targetEnv == 'staging' ? _stagingToken : '');
     });
   }
 
@@ -131,6 +136,24 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
     }
   }
 
+  Future<void> _handleResetDemoData() async {
+    final client = ref.read(apiClientProvider);
+    if (client is MockApiClient) {
+      client.reset();
+    }
+    ref.invalidate(currentStatusProvider);
+    ref.invalidate(shiftsProvider);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Demo data reset to default shifts.'),
+          backgroundColor: Color(0xFF0F766E),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
   Future<void> _handleSave() async {
     if (!_formKey.currentState!.validate()) return;
 
@@ -140,7 +163,7 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
 
       if (_environment == 'production') {
         _prodToken = currentToken;
-      } else {
+      } else if (_environment == 'staging') {
         _stagingToken = currentToken;
       }
 
@@ -173,7 +196,9 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
         if (mounted) {
           Navigator.of(context).pop();
           final statusState = ref.read(currentStatusProvider);
-          final envName = _environment == 'staging' ? 'Staging' : 'Production';
+          final envName = _environment == 'demo'
+              ? 'Demo Sandbox'
+              : (_environment == 'staging' ? 'Staging' : 'Production');
           if (statusState.hasError) {
             final err = statusState.error;
             final msg = (err is ApiException)
@@ -253,6 +278,11 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
                       icon: Icon(Icons.cloud_done, size: 15),
                     ),
                     ButtonSegment(
+                      value: 'demo',
+                      label: Text('Demo', style: TextStyle(fontSize: 12)),
+                      icon: Icon(Icons.play_circle_outline, size: 15),
+                    ),
+                    ButtonSegment(
                       value: 'staging',
                       label: Text('Staging', style: TextStyle(fontSize: 12)),
                       icon: Icon(Icons.science, size: 15),
@@ -294,6 +324,66 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        if (_environment == 'demo') ...[
+                          Container(
+                            key: const Key('demo_mode_info_card'),
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF0F172A),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: const Color(0xFF38BDF8).withValues(alpha: 0.45),
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                const Row(
+                                  children: [
+                                    Icon(
+                                      Icons.info_outline,
+                                      size: 16,
+                                      color: Color(0xFF38BDF8),
+                                    ),
+                                    SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        'Local sandbox — no server or token required',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                          color: Color(0xFFE2E8F0),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                const Text(
+                                  'All clock actions, targets, and shifts stay in memory on this device.',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Color(0xFF94A3B8),
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                OutlinedButton.icon(
+                                  key: const Key('reset_demo_data_button'),
+                                  icon: const Icon(Icons.restart_alt, size: 16),
+                                  label: const Text('Reset Demo Data'),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: const Color(0xFF38BDF8),
+                                    side: const BorderSide(
+                                      color: Color(0xFF38BDF8),
+                                    ),
+                                  ),
+                                  onPressed: _isSaving ? null : _handleResetDemoData,
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                        ] else ...[
                         if (_environment == 'staging') ...[
                           Align(
                             alignment: Alignment.centerLeft,
@@ -437,6 +527,7 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
                             ),
                           ),
                           validator: (val) {
+                            if (_environment == 'demo') return null;
                             if (val == null || val.trim().isEmpty) {
                               return 'Bearer token is required';
                             }
@@ -444,6 +535,7 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
                           },
                         ),
                         const SizedBox(height: 16),
+                        ],
                         DropdownButtonFormField<int>(
                           key: const Key('shift_reminder_dropdown'),
                           initialValue: _currentReminderMinutes,
@@ -619,7 +711,8 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog>
 
   Widget _buildLiveUpdatesSection(BuildContext context) {
     final liveUpdates = ref.read(liveUpdateServiceProvider);
-    final hasToken = _tokenController.text.trim().isNotEmpty;
+    final hasToken =
+        _environment == 'demo' || _tokenController.text.trim().isNotEmpty;
 
     return Column(
       key: const Key('live_updates_settings_section'),

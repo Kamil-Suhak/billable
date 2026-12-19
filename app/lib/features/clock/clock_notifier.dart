@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../api/api_client.dart';
+import '../../api/mock_api_client.dart';
 import '../../api/models.dart';
 import 'time_tracking_repository.dart';
 
@@ -17,8 +18,11 @@ final apiBaseUrlProvider = Provider<String>((ref) {
 });
 
 final apiClientProvider = Provider<ApiClient>((ref) {
-  final baseUrl = ref.watch(apiBaseUrlProvider);
   final settings = ref.watch(settingsProvider).value;
+  if (settings?.environment == 'demo') {
+    return MockApiClient();
+  }
+  final baseUrl = ref.watch(apiBaseUrlProvider);
   final httpClient = ref.watch(httpClientProvider);
   return ApiClient(
     baseUrl: baseUrl,

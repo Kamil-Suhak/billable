@@ -140,15 +140,36 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
 
     const stagingUrl = AppConfig.stagingApiBaseUrl;
     final stagingToken = storedStagingToken?.trim() ?? '';
-    final environment =
-        (storedEnv?.trim() == 'staging') ? 'staging' : 'production';
+    final rawEnv = storedEnv?.trim();
+    final environment = (rawEnv == 'staging' || rawEnv == 'demo')
+        ? rawEnv!
+        : 'production';
 
-    final activeUrl = environment == 'staging' ? stagingUrl : prodUrl;
-    final activeToken = environment == 'staging' ? stagingToken : prodToken;
-    final activeReminderMinutes =
-        environment == 'staging' ? stagingReminderMinutes : prodReminderMinutes;
-    final activeVibrationsEnabled =
-        environment == 'staging' ? stagingVibrationsEnabled : prodVibrationsEnabled;
+    final String activeUrl;
+    final String activeToken;
+    final int activeReminderMinutes;
+    final bool activeVibrationsEnabled;
+    final bool isConfigured;
+
+    if (environment == 'demo') {
+      activeUrl = AppConfig.demoApiBaseUrl;
+      activeToken = AppConfig.demoToken;
+      activeReminderMinutes = prodReminderMinutes;
+      activeVibrationsEnabled = prodVibrationsEnabled;
+      isConfigured = true;
+    } else if (environment == 'staging') {
+      activeUrl = stagingUrl;
+      activeToken = stagingToken;
+      activeReminderMinutes = stagingReminderMinutes;
+      activeVibrationsEnabled = stagingVibrationsEnabled;
+      isConfigured = activeToken.isNotEmpty && activeUrl.isNotEmpty;
+    } else {
+      activeUrl = prodUrl;
+      activeToken = prodToken;
+      activeReminderMinutes = prodReminderMinutes;
+      activeVibrationsEnabled = prodVibrationsEnabled;
+      isConfigured = activeToken.isNotEmpty && activeUrl.isNotEmpty;
+    }
 
     const legacyObsoleteKeys = [
       'admin_auth_token',
@@ -161,8 +182,6 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
         await store.delete(legacyKey);
       }
     }
-
-    final isConfigured = activeToken.isNotEmpty && activeUrl.isNotEmpty;
 
     if (isConfigured) {
       await widgetSync.syncCredentials(
@@ -209,18 +228,25 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
     const cleanStagingUrl = AppConfig.stagingApiBaseUrl;
     final cleanStagingToken = stagingToken.trim();
 
-    final cleanEnv = (environment == 'staging') ? 'staging' : 'production';
-    final activeUrl = cleanEnv == 'staging' ? cleanStagingUrl : cleanProdUrl;
-    final activeToken =
-        cleanEnv == 'staging' ? cleanStagingToken : cleanProdToken;
-    final activeReminder = cleanEnv == 'staging'
+    final cleanEnv = (environment == 'staging' || environment == 'demo')
+        ? environment
+        : 'production';
+    final isDemo = cleanEnv == 'demo';
+    final isStaging = cleanEnv == 'staging';
+    final activeUrl = isDemo
+        ? AppConfig.demoApiBaseUrl
+        : (isStaging ? cleanStagingUrl : cleanProdUrl);
+    final activeToken = isDemo
+        ? AppConfig.demoToken
+        : (isStaging ? cleanStagingToken : cleanProdToken);
+    final activeReminder = isStaging
         ? stagingShiftReminderMinutes
         : (prodShiftReminderMinutes > 0
             ? prodShiftReminderMinutes
             : shiftReminderMinutes);
-    final activeVibrations = cleanEnv == 'staging'
-        ? stagingVibrationsEnabled
-        : prodVibrationsEnabled;
+    final activeVibrations =
+        isStaging ? stagingVibrationsEnabled : prodVibrationsEnabled;
+    final isConfigured = isDemo || (activeToken.isNotEmpty && activeUrl.isNotEmpty);
 
     // Persist discrete environment configurations
     await store.write(_prodUrlStorageKey, cleanProdUrl);
@@ -255,7 +281,7 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
       AppSettings(
         baseUrl: activeUrl,
         deviceToken: activeToken,
-        isConfigured: activeToken.isNotEmpty && activeUrl.isNotEmpty,
+        isConfigured: isConfigured,
         vibrationsEnabled: activeVibrations,
         shiftReminderMinutes: activeReminder,
         environment: cleanEnv,
@@ -268,6 +294,21 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
         stagingReminderMinutes: stagingShiftReminderMinutes,
         stagingVibrationsEnabled: stagingVibrationsEnabled,
       ),
+    );
+  }
+
+  Future<void> enterDemoMode() async {
+    final current = state.value;
+    await saveSettings(
+      prodToken: current?.prodToken ?? '',
+      stagingToken: current?.stagingToken ?? '',
+      environment: 'demo',
+      prodVibrationsEnabled: current?.prodVibrationsEnabled ?? true,
+      stagingVibrationsEnabled: current?.stagingVibrationsEnabled ?? true,
+      prodShiftReminderMinutes: current?.prodReminderMinutes ?? 0,
+      stagingShiftReminderMinutes: current?.stagingReminderMinutes ?? 0,
+      vibrationsEnabled: current?.vibrationsEnabled ?? true,
+      shiftReminderMinutes: current?.shiftReminderMinutes ?? 0,
     );
   }
 }
