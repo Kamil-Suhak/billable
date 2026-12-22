@@ -348,4 +348,207 @@ class ApiClient {
     }
     _handleError(response);
   }
+
+  Future<ForecastResponse> forecastMonth({
+    required String month,
+    ForecastStrategy strategy = ForecastStrategy.habit,
+    int roundingMinutes = 60,
+    List<String> excludedDates = const [],
+    Map<String, int> pinnedShifts = const {},
+  }) async {
+    final uri = Uri.parse('$baseUrl/api/v1/forecast/month');
+    final headers = await _buildHeaders();
+    final body = jsonEncode({
+      'month': month,
+      'strategy': strategy.toApiString(),
+      'roundingMinutes': roundingMinutes,
+      'excludedDates': excludedDates,
+      'pinnedShifts': pinnedShifts,
+    });
+
+    final response = await _httpClient
+        .post(uri, headers: headers, body: body)
+        .timeout(requestTimeout);
+    if (response.statusCode == 200) {
+      return ForecastResponse.fromJson(
+        jsonDecode(response.body) as Map<String, dynamic>,
+      );
+    }
+    _handleError(response);
+  }
+
+  Future<SavedMonthlyPlan?> getMonthlyPlan(String month) async {
+    final encoded = Uri.encodeComponent(month);
+    final uri = Uri.parse('$baseUrl/api/v1/forecast/plan/$encoded');
+    final headers = await _buildHeaders();
+    final response =
+        await _httpClient.get(uri, headers: headers).timeout(requestTimeout);
+    if (response.statusCode == 200) {
+      final decoded = jsonDecode(response.body);
+      if (decoded == null) return null;
+      return SavedMonthlyPlan.fromJson(decoded as Map<String, dynamic>);
+    }
+    _handleError(response);
+  }
+
+  Future<ForecastResponse> saveMonthlyPlan({
+    required String month,
+    required ForecastStrategy strategy,
+    required int roundingMinutes,
+    required List<String> excludedDates,
+    required Map<String, int> pinnedShifts,
+    List<Map<String, dynamic>> baselinePlan = const [],
+    String? submittedAtUtc,
+  }) async {
+    final encoded = Uri.encodeComponent(month);
+    final uri = Uri.parse('$baseUrl/api/v1/forecast/plan/$encoded');
+    final headers = await _buildHeaders();
+    final body = jsonEncode({
+      'strategy': strategy.toApiString(),
+      'roundingMinutes': roundingMinutes,
+      'excludedDates': excludedDates,
+      'pinnedShifts': pinnedShifts,
+      'baselinePlan': baselinePlan,
+      if (submittedAtUtc != null) 'submittedAtUtc': submittedAtUtc,
+    });
+
+    final response = await _httpClient
+        .put(uri, headers: headers, body: body)
+        .timeout(requestTimeout);
+    if (response.statusCode == 200) {
+      return ForecastResponse.fromJson(
+        jsonDecode(response.body) as Map<String, dynamic>,
+      );
+    }
+    _handleError(response);
+  }
+
+  Future<({ForecastWidgetSnapshot? snapshot, String? etag, bool notModified})>
+      getWidgetForecast({String? ifNoneMatch}) async {
+    final uri = Uri.parse('$baseUrl/api/v1/forecast/widget');
+    final headers = await _buildHeaders();
+    if (ifNoneMatch != null && ifNoneMatch.isNotEmpty) {
+      headers['If-None-Match'] = ifNoneMatch;
+    }
+
+    final response =
+        await _httpClient.get(uri, headers: headers).timeout(requestTimeout);
+    final etag = response.headers['etag'];
+    if (response.statusCode == 304) {
+      return (snapshot: null, etag: etag ?? ifNoneMatch, notModified: true);
+    }
+    if (response.statusCode == 200) {
+      return (
+        snapshot: ForecastWidgetSnapshot.fromJson(
+          jsonDecode(response.body) as Map<String, dynamic>,
+        ),
+        etag: etag,
+        notModified: false,
+      );
+    }
+    _handleError(response);
+  }
+
+  Future<SwitchLocationResult> switchLocation({
+    required String requestId,
+    required String newLocation,
+    int commuteMinutes = 0,
+    String source = 'flutter_app',
+  }) async {
+    final uri = Uri.parse('$baseUrl/api/v1/shift/switch-location');
+    final headers = await _buildHeaders();
+    final body = jsonEncode({
+      'requestId': requestId,
+      'source': source,
+      'newLocation': newLocation,
+      'commuteMinutes': commuteMinutes,
+    });
+
+    final response = await _httpClient
+        .post(uri, headers: headers, body: body)
+        .timeout(requestTimeout);
+    if (response.statusCode == 200) {
+      return SwitchLocationResult.fromJson(
+        jsonDecode(response.body) as Map<String, dynamic>,
+      );
+    }
+    _handleError(response);
+  }
+
+  Future<ContractProfile> getContractProfileModel() async {
+    final raw = await getContractProfile();
+    return ContractProfile.fromJson(raw);
+  }
+
+  Future<ContractProfile> updateContractProfile(ContractProfile profile) async {
+    final uri = Uri.parse('$baseUrl/api/v1/reports/contract-profile');
+    final headers = await _buildHeaders();
+    final response = await _httpClient
+        .put(uri, headers: headers, body: jsonEncode(profile.toJson()))
+        .timeout(requestTimeout);
+    if (response.statusCode == 200) {
+      return ContractProfile.fromJson(
+        jsonDecode(response.body) as Map<String, dynamic>,
+      );
+    }
+    _handleError(response);
+  }
+
+  Future<Uint8List?> getSignatureAsset() async {
+    final uri = Uri.parse('$baseUrl/api/v1/reports/assets/signature');
+    final headers = await _buildHeaders();
+    final response =
+        await _httpClient.get(uri, headers: headers).timeout(requestTimeout);
+    if (response.statusCode == 200) {
+      return response.bodyBytes;
+    }
+    if (response.statusCode == 404) {
+      return null;
+    }
+    _handleError(response);
+  }
+
+  Future<ContractAssetMeta> uploadSignatureAsset(Uint8List pngBytes) async {
+    final uri = Uri.parse('$baseUrl/api/v1/reports/assets/signature');
+    final headers = await _buildHeaders();
+    headers['Content-Type'] = 'image/png';
+    final response = await _httpClient
+        .put(uri, headers: headers, body: pngBytes)
+        .timeout(reportTimeout);
+    if (response.statusCode == 200) {
+      return ContractAssetMeta.fromJson(
+        jsonDecode(response.body) as Map<String, dynamic>,
+      );
+    }
+    _handleError(response);
+  }
+
+  Future<Uint8List?> getTemplateAsset() async {
+    final uri = Uri.parse('$baseUrl/api/v1/reports/assets/template');
+    final headers = await _buildHeaders();
+    final response =
+        await _httpClient.get(uri, headers: headers).timeout(reportTimeout);
+    if (response.statusCode == 200) {
+      return response.bodyBytes;
+    }
+    if (response.statusCode == 404) {
+      return null;
+    }
+    _handleError(response);
+  }
+
+  Future<ContractAssetMeta> uploadTemplateAsset(Uint8List docxBytes) async {
+    final uri = Uri.parse('$baseUrl/api/v1/reports/assets/template');
+    final headers = await _buildHeaders();
+    headers['Content-Type'] = AppConfig.docxMimeType;
+    final response = await _httpClient
+        .put(uri, headers: headers, body: docxBytes)
+        .timeout(reportTimeout);
+    if (response.statusCode == 200) {
+      return ContractAssetMeta.fromJson(
+        jsonDecode(response.body) as Map<String, dynamic>,
+      );
+    }
+    _handleError(response);
+  }
 }

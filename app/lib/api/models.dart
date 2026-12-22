@@ -246,3 +246,524 @@ class UndoResult {
     );
   }
 }
+
+enum ForecastStrategy {
+  habit,
+  frontload,
+  compact;
+
+  static ForecastStrategy fromString(String value) {
+    switch (value) {
+      case 'frontload':
+        return ForecastStrategy.frontload;
+      case 'compact':
+        return ForecastStrategy.compact;
+      default:
+        return ForecastStrategy.habit;
+    }
+  }
+
+  String toApiString() => name;
+}
+
+enum PlannerDayState {
+  auto,
+  pinned,
+  excluded;
+
+  static PlannerDayState fromString(String value) {
+    switch (value) {
+      case 'pinned':
+        return PlannerDayState.pinned;
+      case 'excluded':
+        return PlannerDayState.excluded;
+      default:
+        return PlannerDayState.auto;
+    }
+  }
+
+  String toApiString() => name;
+}
+
+class ContractRegime {
+  final String id;
+  final String effectiveFrom; // YYYY-MM-DD
+  final double monthlyHours;
+  final double hourlyRatePln;
+  final double? grossAmountPln;
+  final String? contractDate;
+  final String? label;
+
+  const ContractRegime({
+    required this.id,
+    required this.effectiveFrom,
+    required this.monthlyHours,
+    required this.hourlyRatePln,
+    this.grossAmountPln,
+    this.contractDate,
+    this.label,
+  });
+
+  factory ContractRegime.fromJson(Map<String, dynamic> json) {
+    return ContractRegime(
+      id: (json['id'] as String?) ?? 'regime-default',
+      effectiveFrom: (json['effectiveFrom'] as String?) ?? '2000-01-01',
+      monthlyHours: (json['monthlyHours'] as num?)?.toDouble() ?? 80,
+      hourlyRatePln: (json['hourlyRatePln'] as num?)?.toDouble() ?? 0,
+      grossAmountPln: (json['grossAmountPln'] as num?)?.toDouble(),
+      contractDate: json['contractDate'] as String?,
+      label: json['label'] as String?,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'effectiveFrom': effectiveFrom,
+        'monthlyHours': monthlyHours,
+        'hourlyRatePln': hourlyRatePln,
+        if (grossAmountPln != null) 'grossAmountPln': grossAmountPln,
+        if (contractDate != null) 'contractDate': contractDate,
+        if (label != null) 'label': label,
+      };
+}
+
+class ContractAssetMeta {
+  final bool exists;
+  final int? sizeBytes;
+  final DateTime? uploadedAtUtc;
+
+  const ContractAssetMeta({
+    required this.exists,
+    this.sizeBytes,
+    this.uploadedAtUtc,
+  });
+
+  factory ContractAssetMeta.fromJson(Map<String, dynamic> json) {
+    final uploadedRaw = json['uploadedAtUtc'] as String?;
+    return ContractAssetMeta(
+      exists: json['exists'] as bool? ?? false,
+      sizeBytes: (json['sizeBytes'] as num?)?.toInt(),
+      uploadedAtUtc: uploadedRaw != null ? DateTime.tryParse(uploadedRaw) : null,
+    );
+  }
+}
+
+class ContractAssetsInfo {
+  final ContractAssetMeta signature;
+  final ContractAssetMeta template;
+
+  const ContractAssetsInfo({
+    required this.signature,
+    required this.template,
+  });
+
+  factory ContractAssetsInfo.fromJson(Map<String, dynamic> json) {
+    return ContractAssetsInfo(
+      signature: json['signature'] is Map<String, dynamic>
+          ? ContractAssetMeta.fromJson(json['signature'] as Map<String, dynamic>)
+          : const ContractAssetMeta(exists: false),
+      template: json['template'] is Map<String, dynamic>
+          ? ContractAssetMeta.fromJson(json['template'] as Map<String, dynamic>)
+          : const ContractAssetMeta(exists: false),
+    );
+  }
+}
+
+class ContractProfile {
+  final String contractorName;
+  final String contractDate;
+  final double hourlyRatePln;
+  final double monthlyHours;
+  final double? grossAmountPln;
+  final String? issuePlace;
+  final List<ContractRegime> regimes;
+  final ContractAssetsInfo? assets;
+
+  const ContractProfile({
+    required this.contractorName,
+    required this.contractDate,
+    required this.hourlyRatePln,
+    required this.monthlyHours,
+    this.grossAmountPln,
+    this.issuePlace,
+    this.regimes = const [],
+    this.assets,
+  });
+
+  factory ContractProfile.fromJson(Map<String, dynamic> json) {
+    final rawRegimes = json['regimes'] as List<dynamic>?;
+    return ContractProfile(
+      contractorName: (json['contractorName'] as String?) ?? '',
+      contractDate: (json['contractDate'] as String?) ?? '',
+      hourlyRatePln: (json['hourlyRatePln'] as num?)?.toDouble() ?? 0,
+      monthlyHours: (json['monthlyHours'] as num?)?.toDouble() ??
+          (json['monthlyGoalHours'] as num?)?.toDouble() ??
+          80,
+      grossAmountPln: (json['grossAmountPln'] as num?)?.toDouble(),
+      issuePlace: json['issuePlace'] as String?,
+      regimes: rawRegimes != null
+          ? rawRegimes
+              .whereType<Map<String, dynamic>>()
+              .map(ContractRegime.fromJson)
+              .toList()
+          : const [],
+      assets: json['assets'] is Map<String, dynamic>
+          ? ContractAssetsInfo.fromJson(json['assets'] as Map<String, dynamic>)
+          : null,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'contractorName': contractorName,
+        'contractDate': contractDate,
+        'hourlyRatePln': hourlyRatePln,
+        'monthlyHours': monthlyHours,
+        if (grossAmountPln != null) 'grossAmountPln': grossAmountPln,
+        if (issuePlace != null) 'issuePlace': issuePlace,
+        if (regimes.isNotEmpty)
+          'regimes': regimes.map((r) => r.toJson()).toList(),
+      };
+}
+
+class ForecastSummary {
+  final int goalMinutes;
+  final int recordedMinutes;
+  final int activeShiftProjectedMinutes;
+  final int plannedMinutes;
+  final int totalMinutes;
+  final int recordedUniqueDays;
+  final int plannedNewDays;
+  final int maxZalacznikDays;
+  final bool isFeasible;
+  final String? infeasibleReason;
+  final String? parityAdjustedDate;
+  final double goalHitProbability;
+  final String? projectedFinishDate;
+  final double unconstrainedP50Hours;
+
+  const ForecastSummary({
+    required this.goalMinutes,
+    required this.recordedMinutes,
+    required this.activeShiftProjectedMinutes,
+    required this.plannedMinutes,
+    required this.totalMinutes,
+    required this.recordedUniqueDays,
+    required this.plannedNewDays,
+    this.maxZalacznikDays = 23,
+    required this.isFeasible,
+    this.infeasibleReason,
+    this.parityAdjustedDate,
+    required this.goalHitProbability,
+    this.projectedFinishDate,
+    this.unconstrainedP50Hours = 0,
+  });
+
+  factory ForecastSummary.fromJson(Map<String, dynamic> json) {
+    return ForecastSummary(
+      goalMinutes: (json['goalMinutes'] as num?)?.toInt() ?? 0,
+      recordedMinutes: (json['recordedMinutes'] as num?)?.toInt() ?? 0,
+      activeShiftProjectedMinutes:
+          (json['activeShiftProjectedMinutes'] as num?)?.toInt() ?? 0,
+      plannedMinutes: (json['plannedMinutes'] as num?)?.toInt() ?? 0,
+      totalMinutes: (json['totalMinutes'] as num?)?.toInt() ?? 0,
+      recordedUniqueDays: (json['recordedUniqueDays'] as num?)?.toInt() ?? 0,
+      plannedNewDays: (json['plannedNewDays'] as num?)?.toInt() ?? 0,
+      maxZalacznikDays: (json['maxZalacznikDays'] as num?)?.toInt() ?? 23,
+      isFeasible: json['isFeasible'] as bool? ?? true,
+      infeasibleReason: json['infeasibleReason'] as String?,
+      parityAdjustedDate: json['parityAdjustedDate'] as String?,
+      goalHitProbability: (json['goalHitProbability'] as num?)?.toDouble() ?? 0,
+      projectedFinishDate: json['projectedFinishDate'] as String?,
+      unconstrainedP50Hours:
+          (json['unconstrainedP50Hours'] as num?)?.toDouble() ?? 0,
+    );
+  }
+}
+
+class ForecastTodayContext {
+  final String date;
+  final bool hasCompletedShift;
+  final bool hasActiveShift;
+  final String plannerStartsFrom;
+
+  const ForecastTodayContext({
+    required this.date,
+    required this.hasCompletedShift,
+    required this.hasActiveShift,
+    required this.plannerStartsFrom,
+  });
+
+  factory ForecastTodayContext.fromJson(Map<String, dynamic> json) {
+    return ForecastTodayContext(
+      date: (json['date'] as String?) ?? '',
+      hasCompletedShift: json['hasCompletedShift'] as bool? ?? false,
+      hasActiveShift: json['hasActiveShift'] as bool? ?? false,
+      plannerStartsFrom: (json['plannerStartsFrom'] as String?) ?? '',
+    );
+  }
+}
+
+class ForecastDay {
+  final String date;
+  final int weekday;
+  final PlannerDayState state;
+  final int minutes;
+  final String suggestedLocation;
+  final double locationConfidence;
+  final double usualHours;
+  final bool isHoliday;
+  final String? holidayName;
+
+  const ForecastDay({
+    required this.date,
+    required this.weekday,
+    required this.state,
+    required this.minutes,
+    required this.suggestedLocation,
+    required this.locationConfidence,
+    required this.usualHours,
+    required this.isHoliday,
+    this.holidayName,
+  });
+
+  factory ForecastDay.fromJson(Map<String, dynamic> json) {
+    return ForecastDay(
+      date: json['date'] as String,
+      weekday: (json['weekday'] as num?)?.toInt() ?? 0,
+      state: PlannerDayState.fromString((json['state'] as String?) ?? 'auto'),
+      minutes: (json['minutes'] as num?)?.toInt() ?? 0,
+      suggestedLocation: (json['suggestedLocation'] as String?) ?? 'remote',
+      locationConfidence: (json['locationConfidence'] as num?)?.toDouble() ?? 0,
+      usualHours: (json['usualHours'] as num?)?.toDouble() ?? 0,
+      isHoliday: json['isHoliday'] as bool? ?? false,
+      holidayName: json['holidayName'] as String?,
+    );
+  }
+}
+
+class HabitProfileEntry {
+  final int weekday;
+  final double workProb;
+  final double usualHours;
+  final double flexStd;
+  final double officeProb;
+
+  const HabitProfileEntry({
+    required this.weekday,
+    required this.workProb,
+    required this.usualHours,
+    required this.flexStd,
+    required this.officeProb,
+  });
+
+  factory HabitProfileEntry.fromJson(Map<String, dynamic> json) {
+    return HabitProfileEntry(
+      weekday: (json['weekday'] as num?)?.toInt() ?? 0,
+      workProb: (json['workProb'] as num?)?.toDouble() ?? 0,
+      usualHours: (json['usualHours'] as num?)?.toDouble() ?? 0,
+      flexStd: (json['flexStd'] as num?)?.toDouble() ?? 0.6,
+      officeProb: (json['officeProb'] as num?)?.toDouble() ?? 0,
+    );
+  }
+}
+
+class ForecastResponse {
+  final String month;
+  final ContractRegime regime;
+  final ForecastSummary summary;
+  final ForecastTodayContext todayContext;
+  final List<ForecastDay> days;
+  final List<HabitProfileEntry> habitProfile;
+
+  const ForecastResponse({
+    required this.month,
+    required this.regime,
+    required this.summary,
+    required this.todayContext,
+    required this.days,
+    required this.habitProfile,
+  });
+
+  factory ForecastResponse.fromJson(Map<String, dynamic> json) {
+    final daysRaw = json['days'] as List<dynamic>? ?? const [];
+    final habitsRaw = json['habitProfile'] as List<dynamic>? ?? const [];
+    return ForecastResponse(
+      month: json['month'] as String,
+      regime: ContractRegime.fromJson(
+        (json['regime'] as Map<String, dynamic>?) ?? const {},
+      ),
+      summary: ForecastSummary.fromJson(
+        (json['summary'] as Map<String, dynamic>?) ?? const {},
+      ),
+      todayContext: ForecastTodayContext.fromJson(
+        (json['todayContext'] as Map<String, dynamic>?) ?? const {},
+      ),
+      days: daysRaw
+          .whereType<Map<String, dynamic>>()
+          .map(ForecastDay.fromJson)
+          .toList(),
+      habitProfile: habitsRaw
+          .whereType<Map<String, dynamic>>()
+          .map(HabitProfileEntry.fromJson)
+          .toList(),
+    );
+  }
+
+  /// Returns active non-excluded shifts ready for POST /api/v1/reports/generate.
+  List<Map<String, dynamic>> toPlannedShiftPayload() => days
+      .where((d) => d.state != PlannerDayState.excluded && d.minutes > 0)
+      .map((d) => {'date': d.date, 'durationMinutes': d.minutes})
+      .toList();
+}
+
+class SavedMonthlyPlan {
+  final String month;
+  final ForecastStrategy strategy;
+  final int roundingMinutes;
+  final List<String> excludedDates;
+  final Map<String, int> pinnedShifts;
+  final List<Map<String, dynamic>> baselinePlan;
+  final DateTime? updatedAtUtc;
+
+  const SavedMonthlyPlan({
+    required this.month,
+    required this.strategy,
+    required this.roundingMinutes,
+    required this.excludedDates,
+    required this.pinnedShifts,
+    required this.baselinePlan,
+    this.updatedAtUtc,
+  });
+
+  factory SavedMonthlyPlan.fromJson(Map<String, dynamic> json) {
+    final rawExcl = json['excludedDates'] as List<dynamic>? ?? const [];
+    final rawPin = json['pinnedShifts'] as Map<String, dynamic>? ?? const {};
+    final rawBase = json['baselinePlan'] as List<dynamic>? ?? const [];
+    return SavedMonthlyPlan(
+      month: json['month'] as String,
+      strategy:
+          ForecastStrategy.fromString((json['strategy'] as String?) ?? 'habit'),
+      roundingMinutes: (json['roundingMinutes'] as num?)?.toInt() ?? 60,
+      excludedDates: rawExcl.whereType<String>().toList(),
+      pinnedShifts: rawPin.map((k, v) => MapEntry(k, (v as num).toInt())),
+      baselinePlan: rawBase
+          .whereType<Map<String, dynamic>>()
+          .map((m) => Map<String, dynamic>.from(m))
+          .toList(),
+      updatedAtUtc: json['updatedAtUtc'] != null
+          ? DateTime.tryParse(json['updatedAtUtc'] as String)
+          : null,
+    );
+  }
+}
+
+class WidgetUpcomingDay {
+  final String date;
+  final String dow;
+  final int minutes;
+  final String? location;
+  final String status; // completed | active | planned | off | holiday
+
+  const WidgetUpcomingDay({
+    required this.date,
+    required this.dow,
+    required this.minutes,
+    this.location,
+    required this.status,
+  });
+
+  factory WidgetUpcomingDay.fromJson(Map<String, dynamic> json) {
+    return WidgetUpcomingDay(
+      date: json['date'] as String,
+      dow: (json['dow'] as String?) ?? '',
+      minutes: (json['minutes'] as num?)?.toInt() ?? 0,
+      location: json['location'] as String?,
+      status: (json['status'] as String?) ?? 'off',
+    );
+  }
+}
+
+class ForecastWidgetSnapshot {
+  final String month;
+  final WorkState state;
+  final int recordedMinutes;
+  final int goalMinutes;
+  final int recordedUniqueDays;
+  final int maxZalacznikDays;
+  final double goalHitProbability;
+  final String? projectedFinishDate;
+  final int planDriftMinutes;
+  final Map<String, dynamic>? nextShift;
+  final List<WidgetUpcomingDay> upcomingWeek;
+  final DateTime generatedAtUtc;
+
+  const ForecastWidgetSnapshot({
+    required this.month,
+    required this.state,
+    required this.recordedMinutes,
+    required this.goalMinutes,
+    required this.recordedUniqueDays,
+    this.maxZalacznikDays = 23,
+    required this.goalHitProbability,
+    this.projectedFinishDate,
+    this.planDriftMinutes = 0,
+    this.nextShift,
+    required this.upcomingWeek,
+    required this.generatedAtUtc,
+  });
+
+  factory ForecastWidgetSnapshot.fromJson(Map<String, dynamic> json) {
+    final weekRaw = json['upcomingWeek'] as List<dynamic>? ?? const [];
+    return ForecastWidgetSnapshot(
+      month: json['month'] as String,
+      state: WorkState.fromString((json['state'] as String?) ?? 'clocked_out'),
+      recordedMinutes: (json['recordedMinutes'] as num?)?.toInt() ?? 0,
+      goalMinutes: (json['goalMinutes'] as num?)?.toInt() ?? 4800,
+      recordedUniqueDays: (json['recordedUniqueDays'] as num?)?.toInt() ?? 0,
+      maxZalacznikDays: (json['maxZalacznikDays'] as num?)?.toInt() ?? 23,
+      goalHitProbability: (json['goalHitProbability'] as num?)?.toDouble() ?? 0,
+      projectedFinishDate: json['projectedFinishDate'] as String?,
+      planDriftMinutes: (json['planDriftMinutes'] as num?)?.toInt() ?? 0,
+      nextShift: json['nextShift'] is Map<String, dynamic>
+          ? Map<String, dynamic>.from(json['nextShift'] as Map<String, dynamic>)
+          : null,
+      upcomingWeek: weekRaw
+          .whereType<Map<String, dynamic>>()
+          .map(WidgetUpcomingDay.fromJson)
+          .toList(),
+      generatedAtUtc: json['generatedAtUtc'] != null
+          ? DateTime.parse(json['generatedAtUtc'] as String)
+          : DateTime.now().toUtc(),
+    );
+  }
+}
+
+class SwitchLocationResult {
+  final String previousLocation;
+  final String newLocation;
+  final int commuteMinutes;
+  final DateTime clockOutAtUtc;
+  final DateTime newClockInAtUtc;
+  final WorkStatus status;
+
+  const SwitchLocationResult({
+    required this.previousLocation,
+    required this.newLocation,
+    required this.commuteMinutes,
+    required this.clockOutAtUtc,
+    required this.newClockInAtUtc,
+    required this.status,
+  });
+
+  factory SwitchLocationResult.fromJson(Map<String, dynamic> json) {
+    return SwitchLocationResult(
+      previousLocation: json['previousLocation'] as String,
+      newLocation: json['newLocation'] as String,
+      commuteMinutes: (json['commuteMinutes'] as num?)?.toInt() ?? 0,
+      clockOutAtUtc: DateTime.parse(json['clockOutAtUtc'] as String),
+      newClockInAtUtc: DateTime.parse(json['newClockInAtUtc'] as String),
+      status: WorkStatus.fromJson(json),
+    );
+  }
+}
+
