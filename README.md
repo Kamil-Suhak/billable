@@ -1,28 +1,20 @@
 # Billable
 
-Personal single-user work hours tracker (`v1.3.3`) built with Flutter (Android, Web, and native Android home-screen widget) and a Cloudflare Worker API backed by D1 and R2. Generates monthly `.xlsx` timesheets and Polish contract `.docx` attendance reports in pure TypeScript with zero runtime npm dependencies.
+Personal single-user work hours tracker (`v3.0.0`) built with Flutter (Android & Web), native Android home-screen forecast widget + Live Updates overlay, and a Cloudflare Worker API backed by D1 and R2. Generates monthly `.xlsx` timesheets and Polish contract `.docx` attendance reports in pure TypeScript with zero runtime npm dependencies.
+
+## Highlights
+
+- **Forecasting & Versioned Contracts** — Monthly goal forecasting with pinned shifts, habit-based autofill, effective-dated contracts, reusable `.docx` templates, signature preview, and atomic shift-location switching.
+- **Cobalt Instrument UI** — Clean dark presentation layer with flowing ambient location hue (`Office` = amber, `Remote` = emerald, `Planned` = indigo, `Completed` = silver), collapsible monthly history, 90-day stats & patterns, and unified report builder.
+- **Android Native Surfaces** — Read-only Mon–Sun Forecast Widget (`ETag`/`304` cached), Android 17 Live Updates (`Details` & `Clock out`, location-tinted), Cobalt Compose floating overlay card, adaptive + monochrome launcher icons, and `AndroidKeyStore` AES-GCM credential storage (`BillableStore`).
+- **Offline Demo Mode** — Toggle between `Live` and fully offline `Demo` directly in Settings.
 
 ## Layout
 
-- `app/` — Flutter client (`flutter_riverpod`, Android + Web)
-- `worker/` — Cloudflare Worker API, D1 migrations, R2 report generators, Vitest suite
-- `bruno/` — Bruno API collection (`local` and `production` environments covering `/api/v1/*`)
-- `screenshots/` — UI screenshots
-
-## Contract Profile Schema
-
-Private R2 metadata (`templates/contract-profile.json`, never committed):
-
-```json
-{
-  "contractorName": "Jan Kowalski",
-  "contractDate": "01.01.2026",
-  "hourlyRatePln": 50,
-  "monthlyHours": 80,
-  "grossAmountPln": 4000,
-  "issuePlace": "Wrocław"
-}
-```
+- `app/` — Flutter client (`flutter_riverpod`, Android + Web, `Billable` v3.0.0)
+- `app/android/` — Native Kotlin widget, Live Update sync, Compose floating overlay, reminder alarms, adaptive/monochrome icons
+- `worker/` — Cloudflare Worker API, D1 migrations, forecasting engine, R2 report generators, Vitest suite
+- `bruno/` — Bruno API collection covering `/api/v1/*`
 
 ## Verification
 
@@ -31,19 +23,6 @@ Private R2 metadata (`templates/contract-profile.json`, never committed):
 cd worker && npm run typecheck && npm test
 
 # Flutter
-cd app && flutter analyze && flutter test
+cd app && flutter analyze --no-fatal-infos && flutter test
+cd app && flutter build web --release
 ```
-
-## Screenshots
-
-| Main Dashboard (Clocked Out) | Active Shift (Clocked In) |
-| :---: | :---: |
-| ![Main Dashboard](screenshots/main-screen.png) | ![Active Shift](screenshots/clocked-in.png) |
-
-| Shift Duration & Location | Custom Time Offsets |
-| :---: | :---: |
-| ![Shift Duration & Location](screenshots/shift-duration-location.png) | ![Custom Time Offsets](screenshots/clock-in-out-custom.png) |
-
-| Recent Shifts & History | Multi-Environment Settings |
-| :---: | :---: |
-| ![Recent Shifts](screenshots/recent-shifts.png) | ![Settings](screenshots/settings.png) |

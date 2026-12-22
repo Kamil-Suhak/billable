@@ -6,7 +6,6 @@ import 'package:uuid/uuid.dart';
 import '../../api/api_client.dart';
 import '../../config/app_config.dart';
 import 'live_update_models.dart';
-import 'live_update_service_android.dart';
 
 const Duration _backgroundApiTimeout = Duration(seconds: 7);
 
@@ -16,19 +15,12 @@ Future<({String baseUrl, String token})?> _loadActiveCredentials(
   final env = (await storage.read(key: AppConfig.environmentKey))?.trim();
   if (env == 'demo') return null;
 
-  final prodUrl =
+  final storedUrl =
       (await storage.read(key: AppConfig.prodApiBaseUrlKey))?.trim() ?? '';
-  final legacyUrl =
-      (await storage.read(key: AppConfig.apiBaseUrlKey))?.trim() ?? '';
-  final baseUrl = prodUrl.isNotEmpty
-      ? prodUrl
-      : (legacyUrl.isNotEmpty ? legacyUrl : AppConfig.defaultApiBaseUrl);
+  final baseUrl = storedUrl.isNotEmpty ? storedUrl : AppConfig.defaultApiBaseUrl;
 
-  final prodToken =
+  final token =
       (await storage.read(key: AppConfig.prodDeviceTokenKey))?.trim() ?? '';
-  final legacyToken =
-      (await storage.read(key: AppConfig.deviceTokenKey))?.trim() ?? '';
-  final token = prodToken.isNotEmpty ? prodToken : legacyToken;
   if (token.isEmpty) return null;
   return (baseUrl: baseUrl, token: token);
 }
@@ -45,8 +37,7 @@ Future<void> _syncWidgetStatus({required bool isClockedIn}) async {
 }
 
 /// Top-level background action handler invoked by `live_updates` in a headless
-/// Flutter engine when the user taps a non-`opensApp` Live Update button
-/// (`+30m` or `Clock out`) while the app is closed or backgrounded.
+/// Flutter engine when the user taps `Clock out` while the app is closed or backgrounded.
 @pragma('vm:entry-point')
 Future<void> billableLiveUpdateBackgroundHandler(
   LiveUpdateActionEvent event,
@@ -66,19 +57,6 @@ Future<void> billableLiveUpdateBackgroundHandler(
     );
 
     switch (event.actionId) {
-      case liveUpdateActionAdd30m:
-        final updated = await apiClient.updateShiftTarget(deltaMinutes: 30);
-        if (updated.isClockedIn) {
-          await LiveUpdates.startOrUpdate(
-            billableShiftLiveUpdateKey,
-            buildBillableLiveUpdateContent(updated),
-          );
-        } else {
-          await LiveUpdates.endAll();
-          await _syncWidgetStatus(isClockedIn: false);
-        }
-        return;
-
       case liveUpdateActionClockOut:
         await apiClient.clockOut(
           requestId: const Uuid().v4(),

@@ -14,8 +14,7 @@ import java.util.Locale
  * Shared native synchronizer for Android Live Updates (`live_updates` plugin).
  *
  * Keeps the OS Live Update notification in lockstep with mutations triggered
- * outside the Flutter UI (such as [com.billable.app.ui.overlay.FloatingCardActivity]
- * and [com.billable.app.widget.WorkHoursWidgetReceiver]).
+ * outside the Flutter UI (such as [com.billable.app.ui.overlay.FloatingCardActivity]).
  */
 object BillableLiveUpdateSync {
     private const val TAG = "BillableLiveUpdateSync"
@@ -23,19 +22,18 @@ object BillableLiveUpdateSync {
     const val KEY_ACTIVE_SHIFT = "active_shift"
     private const val CHANNEL_ID = "billable_live_shift"
     private const val CHANNEL_NAME = "Active Shift"
-    private const val ACTION_ADD_30M = "add_30m"
     private const val ACTION_DETAILS = "details"
     private const val ACTION_CLOCK_OUT = "clock_out"
     private const val ROUTE_FLOATING_CARD = "/floating-card"
     private const val SMALL_ICON_NAME = "ic_stat_billable"
     private const val COLOR_EMERALD_ARGB = 0xFF10B981L
+    private const val COLOR_AMBER_ARGB = 0xFFF59E0BL
     private const val FALLBACK_TAG_PREFIX = "live_updates/"
     private const val FALLBACK_NOTIFICATION_ID = 0x4C55
 
     /**
      * Ensures [LiveUpdatesBridge] holds an application context even when invoked
-     * from a cold native component (widget broadcast or Compose overlay) before
-     * any FlutterEngine has attached.
+     * from a cold native component (Compose overlay) before any FlutterEngine has attached.
      */
     private fun ensureBridgeAttached(context: Context) {
         if (LiveUpdatesBridge.imageDirectory() != null) return
@@ -62,10 +60,9 @@ object BillableLiveUpdateSync {
         targetProgress: Double? = null,
         nowMs: Long = System.currentTimeMillis(),
     ): String {
-        val modeLabel = when (location) {
-            "in-office" -> "In-Office"
-            else -> "Remote"
-        }
+        val isOffice = location == "in-office"
+        val locationLabel = if (isOffice) "Office" else "Remote"
+        val accentArgb = if (isOffice) COLOR_AMBER_ARGB else COLOR_EMERALD_ARGB
         val effectiveActiveSinceMs = activeSinceMs ?: nowMs
         val hasTarget = targetEndMs != null
         val isCountdown = hasTarget && targetEndMs > nowMs
@@ -95,9 +92,9 @@ object BillableLiveUpdateSync {
 
         val title = if (isOvertime) "Target Reached" else "Active Shift"
         val body = when {
-            !hasTarget -> "Open shift · $modeLabel"
-            isOvertime -> "Target $endsLabel reached · $modeLabel"
-            else -> "Ends $endsLabel · $modeLabel"
+            !hasTarget -> "Open shift · $locationLabel"
+            isOvertime -> "Target $endsLabel reached · $locationLabel"
+            else -> "Ends $endsLabel · $locationLabel"
         }
 
         val primaryMetric = JSONObject().apply {
@@ -125,20 +122,14 @@ object BillableLiveUpdateSync {
             )
             put(
                 JSONObject().apply {
-                    put("label", "Mode")
+                    put("label", "Location")
                     put("type", "text")
-                    put("value", modeLabel)
+                    put("value", locationLabel)
                 },
             )
         }
 
         val actions = JSONArray().apply {
-            put(
-                JSONObject().apply {
-                    put("id", ACTION_ADD_30M)
-                    put("title", "+30m")
-                },
-            )
             put(
                 JSONObject().apply {
                     put("id", ACTION_DETAILS)
@@ -169,7 +160,7 @@ object BillableLiveUpdateSync {
         val payload = JSONObject().apply {
             put("title", title)
             put("body", body)
-            put("caption", modeLabel)
+            put("caption", locationLabel)
             if (progress != null) {
                 put("progress", progress)
             }
@@ -186,7 +177,7 @@ object BillableLiveUpdateSync {
             put("channelId", CHANNEL_ID)
             put("channelName", CHANNEL_NAME)
             put("androidSmallIcon", smallIcon)
-            put("colorArgb", COLOR_EMERALD_ARGB)
+            put("colorArgb", accentArgb)
             put("showChronometer", false)
             put("maxDurationMillis", 0)
             put("removeAtCountdownEnd", false)

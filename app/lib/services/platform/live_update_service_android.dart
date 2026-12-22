@@ -9,12 +9,12 @@ import 'live_update_background.dart';
 import 'live_update_models.dart';
 import 'live_update_service.dart';
 
-/// Builds the real `live_updates` 0.7.6 [LiveUpdateContent] payload for an
+/// Builds the real `live_updates` [LiveUpdateContent] payload for an
 /// active Billable shift:
 /// - Android 17 (API 37+): promoted `MetricStyle` card with `Left`/`Elapsed`,
-///   `Ends`, and `Mode` columns, auto-ticking status bar chip (`shortCriticalText`
-///   left null so the OS chronometer/TimeDifference ticks with zero polling),
-///   and 3 actions (`+30m`, `Details`, `Clock out`).
+///   `Ends`, and `Location` columns, auto-ticking status bar chip
+///   (`shortCriticalText` left null so the OS chronometer ticks with zero polling),
+///   and 2 actions (`Details`, `Clock out`).
 /// - Android 16 (API 36) and older: ongoing notification with `ProgressStyle` /
 ///   progress bar, auto-ticking chronometer, and same quick actions.
 /// - Sets `maxDuration: null` and `removeAtCountdownEnd: false` so 8h+ extended
@@ -24,6 +24,9 @@ LiveUpdateContent buildBillableLiveUpdateContent(
   DateTime? now,
 }) {
   final view = LiveShiftViewData.fromWorkStatus(status, now: now);
+  final accentColor = status.activeLocation == 'in-office'
+      ? const Color(0xFFF59E0B)
+      : const Color(0xFF10B981);
 
   final primaryMetric = view.isCountdown
       ? LiveUpdateMetric.timer(
@@ -53,15 +56,10 @@ LiveUpdateContent buildBillableLiveUpdateContent(
     metrics: [
       primaryMetric,
       LiveUpdateMetric.text('Ends', view.endsLabel),
-      LiveUpdateMetric.text('Mode', view.modeLabel),
+      LiveUpdateMetric.text('Location', view.modeLabel),
     ],
     criticalMetric: 0,
     actions: const [
-      LiveUpdateAction(
-        id: liveUpdateActionAdd30m,
-        title: '+30m',
-        opensApp: false,
-      ),
       LiveUpdateAction(
         id: liveUpdateActionDetails,
         title: 'Details',
@@ -80,12 +78,12 @@ LiveUpdateContent buildBillableLiveUpdateContent(
       keepProgress: true,
       keepTimer: true,
     ),
-    android: const AndroidLiveUpdateOptions(
+    android: AndroidLiveUpdateOptions(
       channelId: liveUpdateChannelId,
       channelName: liveUpdateChannelName,
-      smallIcon: LiveUpdateIcon.native('ic_stat_billable'),
+      smallIcon: const LiveUpdateIcon.native('ic_stat_billable'),
       shortCriticalText: null,
-      color: Color(0xFF10B981),
+      color: accentColor,
       mode: AndroidLiveUpdateMode.liveUpdate,
       maxDuration: null,
       removeAtCountdownEnd: false,

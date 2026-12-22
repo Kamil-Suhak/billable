@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'features/clock/clock_notifier.dart';
-import 'features/history/shift_notes_storage.dart';
 import 'features/shell/app_shell.dart';
 import 'services/platform/platform_services.dart';
 import 'theme/cobalt_theme.dart';
@@ -39,7 +38,6 @@ class _BillableAppState extends ConsumerState<BillableApp>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    ShiftNotesStorage.purgeLegacyCache();
   }
 
   @override

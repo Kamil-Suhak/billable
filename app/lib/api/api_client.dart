@@ -16,8 +16,8 @@ class ApiClient {
   final Duration requestTimeout;
   final Duration reportTimeout;
 
-  static const String _tokenStorageKey = AppConfig.deviceTokenKey;
-  static const String _baseUrlStorageKey = AppConfig.apiBaseUrlKey;
+  static const String _tokenStorageKey = AppConfig.prodDeviceTokenKey;
+  static const String _baseUrlStorageKey = AppConfig.prodApiBaseUrlKey;
 
   ApiClient({
     required this.baseUrl,

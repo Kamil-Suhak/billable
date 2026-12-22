@@ -34,7 +34,7 @@ void main() {
 
       expect(status.isClockedIn, isTrue);
       expect(status.activeLocation, 'in-office');
-      expect(status.activeLocationLabel, 'In-Office');
+      expect(status.activeLocationLabel, 'Office');
       expect(status.version, 7);
       expect(status.elapsedSeconds, 14400);
       expect(status.remainingTargetSeconds, 14400);
