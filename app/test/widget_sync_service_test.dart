@@ -1,7 +1,6 @@
-// ignore_for_file: deprecated_member_use_from_same_package
+import 'package:billable/services/platform/platform_services.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:billable/features/settings/widget_sync_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -38,9 +37,10 @@ void main() {
         .setMockMethodCallHandler(channel, null);
   });
 
-  group('WidgetSyncService Tests', () {
+  group('AndroidWidgetSyncService & Haptics Tests', () {
     test('syncWidgetStatus invokes native channel with status payload', () async {
-      final success = await WidgetSyncService.syncWidgetStatus(
+      const service = AndroidWidgetSyncService();
+      final success = await service.syncWidgetStatus(
         isClockedIn: true,
         syncTime: '12:30',
       );
@@ -60,14 +60,16 @@ void main() {
         throw PlatformException(code: 'ERROR', message: 'Failed');
       });
 
-      final success = await WidgetSyncService.syncWidgetStatus(isClockedIn: false);
+      const service = AndroidWidgetSyncService();
+      final success = await service.syncWidgetStatus(isClockedIn: false);
       expect(success, isFalse);
     });
 
     test('syncCredentials invokes native channel with credentials', () async {
-      final success = await WidgetSyncService.syncCredentials(
-        baseUrl: 'https://api.work.com',
-        deviceToken: 'token123',
+      const service = AndroidWidgetSyncService();
+      final success = await service.syncCredentials(
+        baseUrl: 'https://example.com',
+        deviceToken: 'tok-123',
         vibrationsEnabled: false,
       );
 
@@ -75,24 +77,28 @@ void main() {
       expect(log, hasLength(1));
       expect(log.first.method, equals('syncWidgetCredentials'));
       expect(log.first.arguments, equals({
-        'baseUrl': 'https://api.work.com',
-        'deviceToken': 'token123',
+        'baseUrl': 'https://example.com',
+        'deviceToken': 'tok-123',
         'vibrationsEnabled': false,
       }));
     });
 
     test('getWidgetCredentials returns map from native channel', () async {
-      final creds = await WidgetSyncService.getWidgetCredentials();
+      const service = AndroidWidgetSyncService();
+      final creds = await service.getWidgetCredentials();
 
       expect(creds, isNotNull);
-      expect(creds!['baseUrl'], equals('https://example.com'));
-      expect(creds['deviceToken'], equals('test-token'));
+      expect(creds!['baseUrl'], 'https://example.com');
+      expect(creds['deviceToken'], 'test-token');
+      expect(creds['vibrationsEnabled'], 'true');
     });
 
     test('vibrate invokes native vibration channel without error', () async {
-      await WidgetSyncService.vibrate();
+      const service = AndroidWidgetSyncService();
+      await service.vibrate();
 
-      expect(log.any((call) => call.method == 'vibrate'), isTrue);
+      expect(log, hasLength(1));
+      expect(log.first.method, equals('vibrate'));
     });
   });
 }

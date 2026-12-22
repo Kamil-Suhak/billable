@@ -5,7 +5,6 @@ const String billableShiftLiveUpdateKey = 'active_shift';
 const String liveUpdateChannelId = 'billable_live_shift';
 const String liveUpdateChannelName = 'Active Shift';
 
-const String liveUpdateActionAdd30m = 'add_30m';
 const String liveUpdateActionDetails = 'details';
 const String liveUpdateActionClockOut = 'clock_out';
 const String liveUpdateFloatingCardRoute = '/floating-card';

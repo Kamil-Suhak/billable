@@ -75,12 +75,6 @@ class _ClockScreenState extends ConsumerState<ClockScreen> {
   void _handleLiveUpdateAction(String actionId) {
     if (!mounted) return;
     switch (actionId) {
-      case liveUpdateActionAdd30m:
-        final currentStatus = ref.read(currentStatusProvider).value;
-        if (currentStatus != null) {
-          unawaited(_adjustTarget(currentStatus, 30));
-        }
-        break;
       case liveUpdateActionDetails:
         final currentStatus = ref.read(currentStatusProvider).value;
         unawaited(

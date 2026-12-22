@@ -8,7 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
-import com.billable.app.widget.WorkHoursWidgetReceiver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -67,11 +66,9 @@ class ShiftReminderReceiver : BroadcastReceiver() {
         isTargetReached: Boolean,
         targetUtcIso: String?,
     ): Boolean {
-        val prefs = context.getSharedPreferences(WorkHoursWidgetReceiver.PREFS_NAME, Context.MODE_PRIVATE)
-        val baseUrl = prefs.getString(WorkHoursWidgetReceiver.KEY_API_URL, null)?.trim()
-        val token = WorkHoursWidgetReceiver.loadDeviceToken(context)
-
-        if (baseUrl.isNullOrEmpty() || token.isEmpty()) {
+        val creds = BillableStore.readCredentials(context) ?: return !isTargetReached
+        val (baseUrl, token) = creds
+        if (baseUrl == BillableStore.MOCK_BASE_URL) {
             return !isTargetReached
         }
 
@@ -172,7 +169,7 @@ class ShiftReminderReceiver : BroadcastReceiver() {
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setSmallIcon(R.drawable.ic_stat_billable)
             .setContentTitle(title)
             .setContentText(body)
             .setPriority(NotificationCompat.PRIORITY_HIGH)

@@ -107,7 +107,7 @@ void main() {
       final content = buildBillableLiveUpdateContent(status, now: now);
 
       expect(content.title, 'Active Shift');
-      expect(content.caption, 'In-Office');
+      expect(content.caption, 'Office');
       expect(content.route, liveUpdateFloatingCardRoute);
       expect(content.progress, closeTo(0.375, 0.001));
       expect(content.timer?.countsDown, isTrue);
@@ -118,22 +118,21 @@ void main() {
       expect(content.metrics[0].kind, LiveUpdateMetricKind.timer);
       expect(content.metrics[1].label, 'Ends');
       expect(content.metrics[1].kind, LiveUpdateMetricKind.text);
-      expect(content.metrics[2].label, 'Mode');
-      expect(content.metrics[2].value, 'In-Office');
+      expect(content.metrics[2].label, 'Location');
+      expect(content.metrics[2].value, 'Office');
 
-      expect(content.actions.length, 3);
-      expect(content.actions[0].id, liveUpdateActionAdd30m);
-      expect(content.actions[0].opensApp, isFalse);
-      expect(content.actions[1].id, liveUpdateActionDetails);
-      expect(content.actions[1].opensApp, isTrue);
-      expect(content.actions[2].id, liveUpdateActionClockOut);
-      expect(content.actions[2].opensApp, isFalse);
-      expect(content.actions[2].requiresUnlock, isTrue);
+      expect(content.actions.length, 2);
+      expect(content.actions[0].id, liveUpdateActionDetails);
+      expect(content.actions[0].opensApp, isTrue);
+      expect(content.actions[1].id, liveUpdateActionClockOut);
+      expect(content.actions[1].opensApp, isFalse);
+      expect(content.actions[1].requiresUnlock, isTrue);
 
       final android = content.android!;
       expect(android.shortCriticalText, isNull);
       expect(android.maxDuration, isNull);
       expect(android.removeAtCountdownEnd, isFalse);
+      expect(android.color, const Color(0xFFF59E0B));
       expect(android.mode, AndroidLiveUpdateMode.liveUpdate);
       expect(android.smallIcon, const LiveUpdateIcon.native('ic_stat_billable'));
 

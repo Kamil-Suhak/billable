@@ -4,12 +4,7 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.media.AudioAttributes
 import android.os.Build
-import android.os.VibrationAttributes
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 import androidx.annotation.NonNull
 import androidx.core.content.FileProvider
 import com.billable.app.ui.overlay.FloatingCardActivity
@@ -82,68 +77,37 @@ class MainActivity: FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
                 "vibrate" -> {
-                    try {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            val manager = applicationContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-                            val vibrator = manager?.defaultVibrator ?: applicationContext.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-                            val attrs = VibrationAttributes.Builder()
-                                .setUsage(VibrationAttributes.USAGE_NOTIFICATION)
-                                .build()
-                            val effect = VibrationEffect.createOneShot(80L, 200)
-                            vibrator?.vibrate(effect, attrs)
-                        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            val vibrator = applicationContext.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-                            val audioAttrs = AudioAttributes.Builder()
-                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                                .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
-                                .build()
-                            val effect = VibrationEffect.createOneShot(80L, 200)
-                            vibrator?.vibrate(effect, audioAttrs)
-                        } else {
-                            @Suppress("DEPRECATION")
-                            val vibrator = applicationContext.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-                            @Suppress("DEPRECATION")
-                            vibrator?.vibrate(80L)
-                        }
-                        result.success(true)
-                    } catch (e: Exception) {
-                        result.success(false)
-                    }
+                    BillableStore.triggerHaptic(applicationContext)
+                    result.success(true)
                 }
                 "syncWidgetCredentials" -> {
                     val baseUrl = call.argument<String>("baseUrl") ?: ""
                     val deviceToken = call.argument<String>("deviceToken") ?: ""
                     val vibrationsEnabled = call.argument<Boolean>("vibrationsEnabled") ?: true
 
-                    val prefs = applicationContext.getSharedPreferences(
-                        WorkHoursWidgetReceiver.PREFS_NAME,
-                        Context.MODE_PRIVATE
-                    )
+                    val prefs = BillableStore.prefs(applicationContext)
                     prefs.edit()
-                        .putString(WorkHoursWidgetReceiver.KEY_API_URL, baseUrl)
-                        .putBoolean(WorkHoursWidgetReceiver.KEY_HAPTICS, vibrationsEnabled)
+                        .putString(BillableStore.KEY_API_URL, baseUrl)
+                        .putBoolean(BillableStore.KEY_HAPTICS, vibrationsEnabled)
                         .apply()
-                    WorkHoursWidgetReceiver.saveDeviceToken(applicationContext, deviceToken)
+                    BillableStore.saveDeviceToken(applicationContext, deviceToken)
 
-                    val isClockedIn = if (prefs.contains(WorkHoursWidgetReceiver.KEY_IS_CLOCKED_IN)) prefs.getBoolean(WorkHoursWidgetReceiver.KEY_IS_CLOCKED_IN, false) else null
-                    WorkHoursWidgetReceiver.updateAllWidgets(applicationContext, isClockedIn, "")
-
+                    WorkHoursWidgetReceiver.refreshAllWidgets(applicationContext)
                     result.success(true)
                 }
                 "getWidgetCredentials" -> {
-                    val prefs = applicationContext.getSharedPreferences(
-                        WorkHoursWidgetReceiver.PREFS_NAME,
-                        Context.MODE_PRIVATE
-                    )
-                    val baseUrl = prefs.getString(WorkHoursWidgetReceiver.KEY_API_URL, "") ?: ""
-                    val token = WorkHoursWidgetReceiver.loadDeviceToken(applicationContext)
-                    val vibrationsEnabled = prefs.getBoolean(WorkHoursWidgetReceiver.KEY_HAPTICS, true)
+                    val prefs = BillableStore.prefs(applicationContext)
+                    val baseUrl = prefs.getString(BillableStore.KEY_API_URL, "") ?: ""
+                    val token = BillableStore.loadDeviceToken(applicationContext)
+                    val vibrationsEnabled = prefs.getBoolean(BillableStore.KEY_HAPTICS, true)
                     result.success(mapOf("baseUrl" to baseUrl, "deviceToken" to token, "vibrationsEnabled" to vibrationsEnabled))
                 }
                 "syncWidgetStatus" -> {
                     val isClockedIn = call.argument<Boolean>("isClockedIn") ?: false
-                    val syncTime = call.argument<String?>("syncTime")
-                    WorkHoursWidgetReceiver.syncStatus(applicationContext, isClockedIn, syncTime)
+                    BillableStore.prefs(applicationContext).edit()
+                        .putBoolean(BillableStore.KEY_IS_CLOCKED_IN, isClockedIn)
+                        .apply()
+                    WorkHoursWidgetReceiver.refreshAllWidgets(applicationContext)
                     result.success(true)
                 }
                 "openFloatingCard" -> {

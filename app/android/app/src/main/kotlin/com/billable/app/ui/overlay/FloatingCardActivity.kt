@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -72,12 +73,15 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.billable.app.BillableLiveUpdateSync
+import com.billable.app.BillableStore
 import com.billable.app.MainActivity
 import com.billable.app.widget.WorkHoursWidgetReceiver
 import kotlinx.coroutines.Dispatchers
@@ -189,10 +193,10 @@ class FloatingCardActivity : ComponentActivity() {
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
-                    primary = Emerald500,
+                    primary = CobaltRemote,
                     background = Color.Transparent,
-                    surface = Slate900,
-                    onSurface = Slate50,
+                    surface = CobaltCardBg,
+                    onSurface = CobaltTextPrimary,
                 ),
             ) {
                 FloatingCardOverlayRoot(
@@ -248,10 +252,10 @@ class FloatingCardActivity : ComponentActivity() {
 
     private fun parseSnapshotFromIntent(intent: Intent?): FloatingCardSnapshot? {
         if (intent == null || !intent.hasExtra(EXTRA_IS_CLOCKED_IN)) {
-            val prefs = getSharedPreferences(WorkHoursWidgetReceiver.PREFS_NAME, Context.MODE_PRIVATE)
-            return if (prefs.contains(WorkHoursWidgetReceiver.KEY_IS_CLOCKED_IN)) {
+            val prefs = BillableStore.prefs(this)
+            return if (prefs.contains(BillableStore.KEY_IS_CLOCKED_IN)) {
                 FloatingCardSnapshot(
-                    isClockedIn = prefs.getBoolean(WorkHoursWidgetReceiver.KEY_IS_CLOCKED_IN, false),
+                    isClockedIn = prefs.getBoolean(BillableStore.KEY_IS_CLOCKED_IN, false),
                 )
             } else {
                 null
@@ -271,19 +275,12 @@ class FloatingCardActivity : ComponentActivity() {
     }
 
     private fun readCredentials(): Pair<String, String>? {
-        val prefs = getSharedPreferences(WorkHoursWidgetReceiver.PREFS_NAME, Context.MODE_PRIVATE)
-        val baseUrl = prefs.getString(WorkHoursWidgetReceiver.KEY_API_URL, null)
-            ?.trim()
-            ?.trimEnd('/')
-            ?: ""
-        val token = WorkHoursWidgetReceiver.loadDeviceToken(applicationContext).trim()
-        if (baseUrl.isEmpty() || token.isEmpty()) return null
-        return baseUrl to token
+        return BillableStore.readCredentials(applicationContext)
     }
 
     private fun readMockSnapshot(): FloatingCardSnapshot {
-        val prefs = getSharedPreferences(WorkHoursWidgetReceiver.PREFS_NAME, Context.MODE_PRIVATE)
-        val isClockedIn = prefs.getBoolean(WorkHoursWidgetReceiver.KEY_IS_CLOCKED_IN, false)
+        val prefs = BillableStore.prefs(this)
+        val isClockedIn = prefs.getBoolean(BillableStore.KEY_IS_CLOCKED_IN, false)
         val activeSince = prefs.getLong(MOCK_KEY_ACTIVE_SINCE_MS, -1L).takeIf { isClockedIn && it > 0L }
         val targetEnd = prefs.getLong(MOCK_KEY_TARGET_END_MS, -1L).takeIf { isClockedIn && it > 0L }
         val location = prefs.getString(MOCK_KEY_LOCATION, null)?.takeIf { isClockedIn && it.isNotBlank() }
@@ -302,9 +299,9 @@ class FloatingCardActivity : ComponentActivity() {
     }
 
     private fun saveMockSnapshot(snapshot: FloatingCardSnapshot) {
-        val prefs = getSharedPreferences(WorkHoursWidgetReceiver.PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = BillableStore.prefs(this)
         prefs.edit().apply {
-            putBoolean(WorkHoursWidgetReceiver.KEY_IS_CLOCKED_IN, snapshot.isClockedIn)
+            putBoolean(BillableStore.KEY_IS_CLOCKED_IN, snapshot.isClockedIn)
             if (snapshot.isClockedIn && snapshot.activeSinceMs != null) {
                 putLong(MOCK_KEY_ACTIVE_SINCE_MS, snapshot.activeSinceMs)
             } else {
@@ -327,7 +324,7 @@ class FloatingCardActivity : ComponentActivity() {
         withContext(Dispatchers.IO) {
             val creds = readCredentials() ?: return@withContext Result.success(null)
             val (baseUrl, token) = creds
-            if (baseUrl == WorkHoursWidgetReceiver.MOCK_BASE_URL) {
+            if (baseUrl == BillableStore.MOCK_BASE_URL) {
                 return@withContext Result.success(readMockSnapshot())
             }
             val liveRequest = Request.Builder()
@@ -358,7 +355,7 @@ class FloatingCardActivity : ComponentActivity() {
             val creds = readCredentials()
                 ?: return@withContext Result.failure(IllegalStateException("Setup required"))
             val (baseUrl, token) = creds
-            if (baseUrl == WorkHoursWidgetReceiver.MOCK_BASE_URL) {
+            if (baseUrl == BillableStore.MOCK_BASE_URL) {
                 val nowMs = System.currentTimeMillis()
                 val snapshot = FloatingCardSnapshot(
                     isClockedIn = true,
@@ -396,7 +393,7 @@ class FloatingCardActivity : ComponentActivity() {
             val creds = readCredentials()
                 ?: return@withContext Result.failure(IllegalStateException("Setup required"))
             val (baseUrl, token) = creds
-            if (baseUrl == WorkHoursWidgetReceiver.MOCK_BASE_URL) {
+            if (baseUrl == BillableStore.MOCK_BASE_URL) {
                 val snapshot = FloatingCardSnapshot(isClockedIn = false)
                 saveMockSnapshot(snapshot)
                 syncNativeSurfaces(snapshot)
@@ -434,7 +431,7 @@ class FloatingCardActivity : ComponentActivity() {
             val creds = readCredentials()
                 ?: return@withContext Result.failure(IllegalStateException("Setup required"))
             val (baseUrl, token) = creds
-            if (baseUrl == WorkHoursWidgetReceiver.MOCK_BASE_URL) {
+            if (baseUrl == BillableStore.MOCK_BASE_URL) {
                 val current = readMockSnapshot()
                 if (!current.isClockedIn) {
                     return@withContext Result.failure(IllegalStateException("Not clocked in"))
@@ -503,10 +500,10 @@ class FloatingCardActivity : ComponentActivity() {
     }
 
     private suspend fun syncNativeSurfaces(snapshot: FloatingCardSnapshot) {
-        val prefs = getSharedPreferences(WorkHoursWidgetReceiver.PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit().putBoolean(WorkHoursWidgetReceiver.KEY_IS_CLOCKED_IN, snapshot.isClockedIn).apply()
-        val syncTime = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-        WorkHoursWidgetReceiver.triggerHaptic(applicationContext)
+        BillableStore.prefs(applicationContext).edit()
+            .putBoolean(BillableStore.KEY_IS_CLOCKED_IN, snapshot.isClockedIn)
+            .apply()
+        BillableStore.triggerHaptic(applicationContext)
         BillableLiveUpdateSync.sync(
             context = applicationContext,
             isClockedIn = snapshot.isClockedIn,
@@ -515,7 +512,7 @@ class FloatingCardActivity : ComponentActivity() {
             location = snapshot.location,
         )
         withContext(Dispatchers.Main) {
-            WorkHoursWidgetReceiver.updateAllWidgets(applicationContext, snapshot.isClockedIn, syncTime)
+            WorkHoursWidgetReceiver.refreshAllWidgets(applicationContext)
         }
     }
 
@@ -524,19 +521,23 @@ class FloatingCardActivity : ComponentActivity() {
     }
 }
 
-private val Slate900 = Color(0xFF0F172A)
-private val Slate800 = Color(0xFF1E293B)
-private val Slate700 = Color(0xFF334155)
-private val Slate500 = Color(0xFF64748B)
-private val Slate400 = Color(0xFF94A3B8)
-private val Slate50 = Color(0xFFF8FAFC)
-private val Emerald500 = Color(0xFF10B981)
-private val Emerald950 = Color(0xFF022C22)
-private val Amber400 = Color(0xFFFBBF24)
-private val RedTint = Color(0xFF2B1419)
-private val RedBorder = Color(0xFF7F1D1D)
-private val Red400 = Color(0xFFF87171)
-private val Red600 = Color(0xFFDC2626)
+private val CobaltCardBg = Color(0xFF0A0D14)
+private val CobaltElevated = Color(0xFF131823)
+private val CobaltHairline = Color(0xFF202736)
+private val CobaltHairlineStrong = Color(0xFF2E384D)
+private val CobaltTextPrimary = Color(0xFFF3F6FA)
+private val CobaltTextSecondary = Color(0xFF9CA3AF)
+private val CobaltTextMuted = Color(0xFF6B7280)
+private val CobaltRemote = Color(0xFF10B981)
+private val CobaltRemoteSoft = Color(0xFF34D399)
+private val CobaltRemoteInk = Color(0xFF022C22)
+private val CobaltOffice = Color(0xFFF59E0B)
+private val CobaltOfficeSoft = Color(0xFFFBBF24)
+private val CobaltOfficeInk = Color(0xFF2B1803)
+private val CobaltRedTint = Color(0xFF261217)
+private val CobaltRedBorder = Color(0xFF6B1D28)
+private val CobaltRedSoft = Color(0xFFF87171)
+private val CobaltRedSolid = Color(0xFFDC2626)
 
 @Composable
 private fun FloatingCardOverlayRoot(
@@ -637,10 +638,28 @@ private fun FloatingCardOverlayRoot(
     }
 
     val scrimAlpha by animateFloatAsState(
-        targetValue = if (visible) 0.42f else 0f,
+        targetValue = if (visible) 0.52f else 0f,
         animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
         label = "scrimAlpha",
     )
+
+    val activeSnap = (uiState as? OverlayUiState.Ready)?.snapshot
+    val isClockedInNow = activeSnap?.isClockedIn == true
+    val isOfficeNow = activeSnap?.location == "in-office"
+    val isOvertimeNow = isClockedInNow &&
+        activeSnap?.targetEndMs != null &&
+        activeSnap.targetEndMs <= nowMs
+    val ambientAccent = when {
+        !isClockedInNow -> if (selectedLocation == "in-office") CobaltOffice else CobaltRemote
+        isOvertimeNow -> CobaltRedSoft
+        isOfficeNow -> CobaltOffice
+        else -> CobaltRemote
+    }
+    val cardBorder = if (isClockedInNow) {
+        ambientAccent.copy(alpha = 0.28f)
+    } else {
+        CobaltHairline
+    }
 
     Box(
         modifier = Modifier
@@ -655,185 +674,197 @@ private fun FloatingCardOverlayRoot(
     ) {
         AnimatedVisibility(
             visible = visible,
-            enter = fadeIn(tween(180)) + slideInVertically(tween(200, easing = FastOutSlowInEasing)) { -it / 5 },
-            exit = fadeOut(tween(160)) + slideOutVertically(tween(160)) { -it / 5 },
+            enter = fadeIn(tween(180)) + slideInVertically(tween(220, easing = FastOutSlowInEasing)) { -it / 5 },
+            exit = fadeOut(tween(150)) + slideOutVertically(tween(150)) { -it / 5 },
         ) {
             Surface(
                 modifier = Modifier
                     .windowInsetsPadding(WindowInsets.statusBars)
-                    .padding(top = 8.dp, start = 12.dp, end = 12.dp)
-                    .widthIn(max = 440.dp)
+                    .padding(top = 10.dp, start = 14.dp, end = 14.dp)
+                    .widthIn(max = 420.dp)
                     .fillMaxWidth()
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = {},
                     ),
-                shape = RoundedCornerShape(20.dp),
-                color = Slate900,
-                border = BorderStroke(1.dp, Slate700),
-                shadowElevation = 12.dp,
+                shape = RoundedCornerShape(24.dp),
+                color = CobaltCardBg,
+                border = BorderStroke(1.dp, cardBorder),
+                shadowElevation = 18.dp,
             ) {
-                when (val state = uiState) {
-                    is OverlayUiState.NeedsSetup -> SetupCardContent(
-                        onClose = ::dismiss,
-                        onOpenMainApp = onOpenMainApp,
-                    )
+                Box(
+                    modifier = Modifier.background(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                ambientAccent.copy(alpha = if (isClockedInNow) 0.14f else 0.06f),
+                                Color.Transparent,
+                                ambientAccent.copy(alpha = if (isClockedInNow) 0.05f else 0.02f),
+                            ),
+                        ),
+                    ),
+                ) {
+                    when (val state = uiState) {
+                        is OverlayUiState.NeedsSetup -> SetupCardContent(
+                            onClose = ::dismiss,
+                            onOpenMainApp = onOpenMainApp,
+                        )
 
-                    is OverlayUiState.Ready -> {
-                        val snap = state.snapshot
-                        val showHeaderSpinner =
-                            state.isSyncing || state.mutatingAction == MutatingAction.Target
+                        is OverlayUiState.Ready -> {
+                            val snap = state.snapshot
+                            val showHeaderSpinner =
+                                state.isSyncing || state.mutatingAction == MutatingAction.Target
 
-                        Column(
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
-                        ) {
-                            CardHeader(
-                                isClockedIn = snap.isClockedIn,
-                                locationLabel = formatLocationLabel(snap.location),
-                                showSpinner = showHeaderSpinner,
-                                onOpenMainApp = onOpenMainApp,
-                                onClose = ::dismiss,
-                            )
+                            Column(
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
+                            ) {
+                                CardHeader(
+                                    isClockedIn = snap.isClockedIn,
+                                    location = snap.location,
+                                    showSpinner = showHeaderSpinner,
+                                    onOpenMainApp = onOpenMainApp,
+                                    onClose = ::dismiss,
+                                )
 
-                            Spacer(modifier = Modifier.height(12.dp))
+                                Spacer(modifier = Modifier.height(16.dp))
 
-                            if (snap.isClockedIn) {
-                                ClockedInSection(
-                                    snapshot = snap,
-                                    nowMs = nowMs,
-                                    mutatingAction = state.mutatingAction,
-                                    confirmingClockOut = confirmingClockOut,
-                                    onAdjustDelta = { delta ->
-                                        if (state.mutatingAction != null) return@ClockedInSection
-                                        confirmingClockOut = false
-                                        uiState = state.copy(
-                                            mutatingAction = MutatingAction.Target,
-                                            errorMessage = null,
-                                        )
-                                        scope.launch {
-                                            onAdjustTargetDelta(delta).fold(
-                                                onSuccess = { updated ->
-                                                    uiState = OverlayUiState.Ready(snapshot = updated)
-                                                },
-                                                onFailure = { err ->
-                                                    uiState = state.copy(
-                                                        mutatingAction = null,
-                                                        errorMessage = err.message ?: "Update failed",
-                                                    )
-                                                },
-                                            )
-                                        }
-                                    },
-                                    onSetTarget = { targetMinutes ->
-                                        if (state.mutatingAction != null) return@ClockedInSection
-                                        confirmingClockOut = false
-                                        uiState = state.copy(
-                                            mutatingAction = MutatingAction.Target,
-                                            errorMessage = null,
-                                        )
-                                        scope.launch {
-                                            onSetTargetMinutes(targetMinutes).fold(
-                                                onSuccess = { updated ->
-                                                    uiState = OverlayUiState.Ready(snapshot = updated)
-                                                },
-                                                onFailure = { err ->
-                                                    uiState = state.copy(
-                                                        mutatingAction = null,
-                                                        errorMessage = err.message ?: "Update failed",
-                                                    )
-                                                },
-                                            )
-                                        }
-                                    },
-                                    onClearTarget = {
-                                        if (state.mutatingAction != null) return@ClockedInSection
-                                        confirmingClockOut = false
-                                        uiState = state.copy(
-                                            mutatingAction = MutatingAction.Target,
-                                            errorMessage = null,
-                                        )
-                                        scope.launch {
-                                            onClearTarget().fold(
-                                                onSuccess = { updated ->
-                                                    uiState = OverlayUiState.Ready(snapshot = updated)
-                                                },
-                                                onFailure = { err ->
-                                                    uiState = state.copy(
-                                                        mutatingAction = null,
-                                                        errorMessage = err.message ?: "Update failed",
-                                                    )
-                                                },
-                                            )
-                                        }
-                                    },
-                                    onClockOutTap = {
-                                        if (state.mutatingAction != null) return@ClockedInSection
-                                        if (!confirmingClockOut) {
-                                            confirmingClockOut = true
-                                        } else {
+                                if (snap.isClockedIn) {
+                                    ClockedInSection(
+                                        snapshot = snap,
+                                        nowMs = nowMs,
+                                        mutatingAction = state.mutatingAction,
+                                        confirmingClockOut = confirmingClockOut,
+                                        onAdjustDelta = { delta ->
+                                            if (state.mutatingAction != null) return@ClockedInSection
                                             confirmingClockOut = false
                                             uiState = state.copy(
-                                                mutatingAction = MutatingAction.ClockAction,
+                                                mutatingAction = MutatingAction.Target,
                                                 errorMessage = null,
                                             )
                                             scope.launch {
-                                                onClockOut().fold(
+                                                onAdjustTargetDelta(delta).fold(
                                                     onSuccess = { updated ->
                                                         uiState = OverlayUiState.Ready(snapshot = updated)
                                                     },
                                                     onFailure = { err ->
                                                         uiState = state.copy(
                                                             mutatingAction = null,
-                                                            errorMessage = err.message ?: "Clock out failed",
+                                                            errorMessage = err.message ?: "Update failed",
                                                         )
                                                     },
                                                 )
                                             }
-                                        }
-                                    },
-                                )
-                            } else {
-                                ClockedOutSection(
-                                    todaySeconds = snap.todaySeconds,
-                                    selectedLocation = selectedLocation,
-                                    selectedTargetMinutes = selectedTargetMinutes,
-                                    isMutating = state.mutatingAction == MutatingAction.ClockAction,
-                                    onSelectLocation = { selectedLocation = it },
-                                    onSelectTarget = { selectedTargetMinutes = it },
-                                    onClockIn = {
-                                        if (state.mutatingAction != null) return@ClockedOutSection
-                                        uiState = state.copy(
-                                            mutatingAction = MutatingAction.ClockAction,
-                                            errorMessage = null,
-                                        )
-                                        val targetArg = selectedTargetMinutes.takeIf { it > 0 }
-                                        scope.launch {
-                                            onClockIn(selectedLocation, targetArg).fold(
-                                                onSuccess = { updated ->
-                                                    uiState = OverlayUiState.Ready(snapshot = updated)
-                                                },
-                                                onFailure = { err ->
-                                                    uiState = state.copy(
-                                                        mutatingAction = null,
-                                                        errorMessage = err.message ?: "Clock in failed",
-                                                    )
-                                                },
+                                        },
+                                        onSetTarget = { targetMinutes ->
+                                            if (state.mutatingAction != null) return@ClockedInSection
+                                            confirmingClockOut = false
+                                            uiState = state.copy(
+                                                mutatingAction = MutatingAction.Target,
+                                                errorMessage = null,
                                             )
-                                        }
-                                    },
-                                )
-                            }
+                                            scope.launch {
+                                                onSetTargetMinutes(targetMinutes).fold(
+                                                    onSuccess = { updated ->
+                                                        uiState = OverlayUiState.Ready(snapshot = updated)
+                                                    },
+                                                    onFailure = { err ->
+                                                        uiState = state.copy(
+                                                            mutatingAction = null,
+                                                            errorMessage = err.message ?: "Update failed",
+                                                        )
+                                                    },
+                                                )
+                                            }
+                                        },
+                                        onClearTarget = {
+                                            if (state.mutatingAction != null) return@ClockedInSection
+                                            confirmingClockOut = false
+                                            uiState = state.copy(
+                                                mutatingAction = MutatingAction.Target,
+                                                errorMessage = null,
+                                            )
+                                            scope.launch {
+                                                onClearTarget().fold(
+                                                    onSuccess = { updated ->
+                                                        uiState = OverlayUiState.Ready(snapshot = updated)
+                                                    },
+                                                    onFailure = { err ->
+                                                        uiState = state.copy(
+                                                            mutatingAction = null,
+                                                            errorMessage = err.message ?: "Update failed",
+                                                        )
+                                                    },
+                                                )
+                                            }
+                                        },
+                                        onClockOutTap = {
+                                            if (state.mutatingAction != null) return@ClockedInSection
+                                            if (!confirmingClockOut) {
+                                                confirmingClockOut = true
+                                            } else {
+                                                confirmingClockOut = false
+                                                uiState = state.copy(
+                                                    mutatingAction = MutatingAction.ClockAction,
+                                                    errorMessage = null,
+                                                )
+                                                scope.launch {
+                                                    onClockOut().fold(
+                                                        onSuccess = { updated ->
+                                                            uiState = OverlayUiState.Ready(snapshot = updated)
+                                                        },
+                                                        onFailure = { err ->
+                                                            uiState = state.copy(
+                                                                mutatingAction = null,
+                                                                errorMessage = err.message ?: "Clock out failed",
+                                                            )
+                                                        },
+                                                    )
+                                                }
+                                            }
+                                        },
+                                    )
+                                } else {
+                                    ClockedOutSection(
+                                        todaySeconds = snap.todaySeconds,
+                                        selectedLocation = selectedLocation,
+                                        selectedTargetMinutes = selectedTargetMinutes,
+                                        isMutating = state.mutatingAction == MutatingAction.ClockAction,
+                                        onSelectLocation = { selectedLocation = it },
+                                        onSelectTarget = { selectedTargetMinutes = it },
+                                        onClockIn = {
+                                            if (state.mutatingAction != null) return@ClockedOutSection
+                                            uiState = state.copy(
+                                                mutatingAction = MutatingAction.ClockAction,
+                                                errorMessage = null,
+                                            )
+                                            val targetArg = selectedTargetMinutes.takeIf { it > 0 }
+                                            scope.launch {
+                                                onClockIn(selectedLocation, targetArg).fold(
+                                                    onSuccess = { updated ->
+                                                        uiState = OverlayUiState.Ready(snapshot = updated)
+                                                    },
+                                                    onFailure = { err ->
+                                                        uiState = state.copy(
+                                                            mutatingAction = null,
+                                                            errorMessage = err.message ?: "Clock in failed",
+                                                        )
+                                                    },
+                                                )
+                                            }
+                                        },
+                                    )
+                                }
 
-                            if (state.errorMessage != null) {
-                                Spacer(modifier = Modifier.height(12.dp))
-                                Text(
-                                    text = state.errorMessage,
-                                    color = Amber400,
-                                    fontSize = 12.sp,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                                if (state.errorMessage != null) {
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Text(
+                                        text = state.errorMessage,
+                                        color = CobaltOfficeSoft,
+                                        fontSize = 12.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     }
@@ -846,79 +877,91 @@ private fun FloatingCardOverlayRoot(
 @Composable
 private fun CardHeader(
     isClockedIn: Boolean,
-    locationLabel: String?,
+    location: String?,
     showSpinner: Boolean,
     onOpenMainApp: () -> Unit,
     onClose: () -> Unit,
 ) {
+    val isOffice = location == "in-office"
+    val accent = if (isOffice) CobaltOffice else CobaltRemote
+    val statusText = if (isClockedIn) {
+        "ACTIVE · ${if (isOffice) "OFFICE" else "REMOTE"}"
+    } else {
+        "STANDBY"
+    }
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
             modifier = Modifier
-                .offset(x = (-4).dp)
-                .clip(RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(10.dp))
                 .semantics { contentDescription = "Open Billable" }
                 .clickable(role = Role.Button, onClick = onOpenMainApp)
-                .padding(horizontal = 4.dp, vertical = 6.dp),
+                .padding(end = 6.dp, top = 2.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (isClockedIn) {
-                PulsingActiveDot()
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(Slate500),
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = "Billable",
-                color = Slate50,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-            if (isClockedIn && locationLabel != null) {
-                Text(
-                    text = " · $locationLabel",
-                    color = Slate400,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                )
+            BillableMiniLogo(sizeDp = 24f)
+            Spacer(modifier = Modifier.width(10.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (isClockedIn) accent.copy(alpha = 0.14f) else CobaltElevated)
+                    .then(
+                        Modifier.background(Color.Transparent),
+                    )
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (isClockedIn) {
+                        PulsingActiveDot(color = accent)
+                    }
+                    Text(
+                        text = statusText,
+                        style = TextStyle(
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.6.sp,
+                            color = if (isClockedIn) accent else CobaltTextSecondary,
+                        ),
+                    )
+                }
             }
         }
         if (showSpinner) {
-            Spacer(modifier = Modifier.width(4.dp))
+            Spacer(modifier = Modifier.width(6.dp))
             CircularProgressIndicator(
                 modifier = Modifier.size(12.dp),
                 strokeWidth = 1.5.dp,
-                color = Slate400,
+                color = CobaltTextMuted,
             )
         }
         Spacer(modifier = Modifier.weight(1f))
         Box(
             modifier = Modifier
-                .offset(x = 12.dp)
-                .size(44.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .size(36.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(CobaltElevated.copy(alpha = 0.72f))
                 .semantics { contentDescription = "Close" }
                 .clickable(role = Role.Button, onClick = onClose),
             contentAlignment = Alignment.Center,
         ) {
-            Canvas(modifier = Modifier.size(14.dp)) {
+            Canvas(modifier = Modifier.size(12.dp)) {
                 val stroke = 1.75.dp.toPx()
                 drawLine(
-                    color = Slate400,
+                    color = CobaltTextSecondary,
                     start = Offset(0f, 0f),
                     end = Offset(size.width, size.height),
                     strokeWidth = stroke,
                     cap = StrokeCap.Round,
                 )
                 drawLine(
-                    color = Slate400,
+                    color = CobaltTextSecondary,
                     start = Offset(size.width, 0f),
                     end = Offset(0f, size.height),
                     strokeWidth = stroke,
@@ -930,11 +973,48 @@ private fun CardHeader(
 }
 
 @Composable
-private fun PulsingActiveDot() {
+private fun BillableMiniLogo(sizeDp: Float) {
+    Canvas(modifier = Modifier.size(sizeDp.dp)) {
+        val s = size.width / 512f
+        drawCircle(
+            color = Color(0xFF07090D),
+            radius = 236f * s,
+            center = Offset(256f * s, 256f * s),
+        )
+        drawCircle(
+            color = CobaltHairlineStrong,
+            radius = 218f * s,
+            center = Offset(256f * s, 256f * s),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 10f * s),
+        )
+        drawRect(
+            color = CobaltTextPrimary,
+            topLeft = Offset(161f * s, 124f * s),
+            size = androidx.compose.ui.geometry.Size(34f * s, 170f * s),
+        )
+        drawArc(
+            color = CobaltRemote,
+            startAngle = 180f,
+            sweepAngle = 308f,
+            useCenter = false,
+            topLeft = Offset(178f * s, 204f * s),
+            size = androidx.compose.ui.geometry.Size(180f * s, 180f * s),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 34f * s),
+        )
+        drawCircle(
+            color = CobaltOffice,
+            radius = 16f * s,
+            center = Offset(194.3f * s, 345.6f * s),
+        )
+    }
+}
+
+@Composable
+private fun PulsingActiveDot(color: Color) {
     val pulseTransition = rememberInfiniteTransition(label = "statusPulse")
     val pulseAlpha by pulseTransition.animateFloat(
         initialValue = 1f,
-        targetValue = 0.35f,
+        targetValue = 0.3f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse,
@@ -943,10 +1023,10 @@ private fun PulsingActiveDot() {
     )
     Box(
         modifier = Modifier
-            .size(8.dp)
+            .size(6.dp)
             .alpha(pulseAlpha)
             .clip(CircleShape)
-            .background(Emerald500),
+            .background(color),
     )
 }
 
@@ -963,6 +1043,10 @@ private fun ClockedInSection(
 ) {
     val activeSinceMs = snapshot.activeSinceMs
     val targetEndMs = snapshot.targetEndMs
+    val isOffice = snapshot.location == "in-office"
+    val accent = if (isOffice) CobaltOffice else CobaltRemote
+    val accentSoft = if (isOffice) CobaltOfficeSoft else CobaltRemoteSoft
+
     val elapsedMs = if (activeSinceMs != null) max(0L, nowMs - activeSinceMs) else 0L
     val remainingMs = if (targetEndMs != null) targetEndMs - nowMs else null
     val isCountdown = remainingMs != null && remainingMs > 0L
@@ -975,9 +1059,9 @@ private fun ClockedInSection(
     }
 
     val modeTag = when {
-        isCountdown -> "Left"
-        isOvertime -> "Overtime"
-        else -> "Elapsed"
+        isCountdown -> "LEFT"
+        isOvertime -> "OVERTIME"
+        else -> "ELAPSED"
     }
 
     val subtitleText = when {
@@ -1000,66 +1084,63 @@ private fun ClockedInSection(
     val isBusy = mutatingAction != null
     val isClockingOut = mutatingAction == MutatingAction.ClockAction
 
-    Row(
-        verticalAlignment = Alignment.Bottom,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            text = heroText,
-            style = TextStyle(
-                color = if (isOvertime) Amber400 else Slate50,
-                fontSize = 36.sp,
-                fontWeight = FontWeight.Bold,
-                fontFeatureSettings = "tnum",
-                letterSpacing = (-0.5).sp,
-            ),
-        )
-        Text(
-            text = modeTag,
-            modifier = Modifier.padding(bottom = 6.dp),
-            color = if (isOvertime) Amber400 else Slate400,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-        )
-    }
-
+    Text(
+        text = modeTag,
+        style = TextStyle(
+            fontFamily = FontFamily.Monospace,
+            color = if (isOvertime) CobaltRedSoft else accentSoft,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 1.0.sp,
+        ),
+    )
+    Spacer(modifier = Modifier.height(2.dp))
+    Text(
+        text = heroText,
+        style = TextStyle(
+            fontFamily = FontFamily.Monospace,
+            color = if (isOvertime) CobaltRedSoft else CobaltTextPrimary,
+            fontSize = 40.sp,
+            fontWeight = FontWeight.Bold,
+            fontFeatureSettings = "tnum",
+            letterSpacing = (-1.0).sp,
+        ),
+    )
     Spacer(modifier = Modifier.height(4.dp))
-
     Text(
         text = subtitleText,
         style = TextStyle(
-            color = Slate400,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
+            fontFamily = FontFamily.Monospace,
+            color = CobaltTextSecondary,
+            fontSize = 12.sp,
             fontFeatureSettings = "tnum",
         ),
     )
 
     if (progressFraction != null) {
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(14.dp))
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(4.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(Slate800),
+                .height(6.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(CobaltElevated),
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth(progressFraction)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(if (isOvertime) Amber400 else Emerald500),
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (isOvertime) CobaltRedSoft else accent),
             )
         }
     }
 
-    // Target control bound tightly to the timer/progress group (12.dp above)
-    Spacer(modifier = Modifier.height(12.dp))
+    Spacer(modifier = Modifier.height(14.dp))
 
     if (targetEndMs != null) {
         val items = listOf(
-            ActionStripItem("−30m") { onAdjustDelta(-30) },
+            ActionStripItem("−15m") { onAdjustDelta(-15) },
             ActionStripItem("+15m") { onAdjustDelta(15) },
             ActionStripItem("+30m") { onAdjustDelta(30) },
             ActionStripItem("+60m") { onAdjustDelta(60) },
@@ -1081,8 +1162,7 @@ private fun ClockedInSection(
         )
     }
 
-    // Clear visual separation (20.dp) before the destructive Clock Out CTA
-    Spacer(modifier = Modifier.height(20.dp))
+    Spacer(modifier = Modifier.height(18.dp))
 
     Button(
         onClick = onClockOutTap,
@@ -1090,26 +1170,26 @@ private fun ClockedInSection(
         modifier = Modifier
             .fillMaxWidth()
             .height(48.dp),
-        shape = RoundedCornerShape(12.dp),
-        border = if (confirmingClockOut) null else BorderStroke(1.dp, RedBorder),
+        shape = RoundedCornerShape(14.dp),
+        border = if (confirmingClockOut) null else BorderStroke(1.dp, CobaltRedBorder),
         colors = ButtonDefaults.buttonColors(
-            containerColor = if (confirmingClockOut) Red600 else RedTint,
-            contentColor = if (confirmingClockOut) Slate50 else Red400,
-            disabledContainerColor = Slate800,
-            disabledContentColor = Slate500,
+            containerColor = if (confirmingClockOut) CobaltRedSolid else CobaltRedTint,
+            contentColor = if (confirmingClockOut) CobaltTextPrimary else CobaltRedSoft,
+            disabledContainerColor = CobaltElevated,
+            disabledContentColor = CobaltTextMuted,
         ),
     ) {
         if (isClockingOut) {
             CircularProgressIndicator(
                 modifier = Modifier.size(18.dp),
                 strokeWidth = 2.dp,
-                color = Slate50,
+                color = CobaltTextPrimary,
             )
         } else {
             Text(
                 text = if (confirmingClockOut) "Tap again to Clock Out" else "Clock Out",
                 fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
             )
         }
     }
@@ -1126,42 +1206,50 @@ private fun ActionStrip(
     items: List<ActionStripItem>,
     enabled: Boolean,
 ) {
-    Row(
+    Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .height(44.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(Slate800),
-        verticalAlignment = Alignment.CenterVertically,
+            .height(42.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = CobaltElevated.copy(alpha = 0.85f),
+        border = BorderStroke(1.dp, CobaltHairline),
     ) {
-        items.forEachIndexed { idx, item ->
-            if (idx > 0) {
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            items.forEachIndexed { idx, item ->
+                if (idx > 0) {
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .height(18.dp)
+                            .background(CobaltHairline),
+                    )
+                }
                 Box(
                     modifier = Modifier
-                        .width(1.dp)
-                        .height(20.dp)
-                        .background(Slate700),
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(44.dp)
-                    .clickable(enabled = enabled, onClick = item.onClick),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = item.label,
-                    color = when {
-                        !enabled -> Slate500
-                        item.isSubtle -> Slate400
-                        else -> Slate50
-                    },
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    softWrap = false,
-                )
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable(enabled = enabled, onClick = item.onClick),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = item.label,
+                        style = TextStyle(
+                            fontFamily = FontFamily.Monospace,
+                            color = when {
+                                !enabled -> CobaltTextMuted
+                                item.isSubtle -> CobaltTextMuted
+                                else -> CobaltTextPrimary
+                            },
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
             }
         }
     }
@@ -1177,58 +1265,77 @@ private fun ClockedOutSection(
     onSelectTarget: (Int) -> Unit,
     onClockIn: () -> Unit,
 ) {
+    val isOffice = selectedLocation == "in-office"
+    val accent = if (isOffice) CobaltOffice else CobaltRemote
+    val accentInk = if (isOffice) CobaltOfficeInk else CobaltRemoteInk
+
     Text(
-        text = "Off shift",
-        color = Slate50,
-        fontSize = 24.sp,
-        fontWeight = FontWeight.Bold,
-    )
-    Spacer(modifier = Modifier.height(4.dp))
-    Text(
-        text = "Today ${formatShortDuration(todaySeconds * 1000L)}",
+        text = "00:00:00",
         style = TextStyle(
-            color = Slate400,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
+            fontFamily = FontFamily.Monospace,
+            color = CobaltTextPrimary.copy(alpha = 0.45f),
+            fontSize = 36.sp,
+            fontWeight = FontWeight.Bold,
             fontFeatureSettings = "tnum",
+            letterSpacing = (-1.0).sp,
         ),
     )
+    if (todaySeconds > 0) {
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = "Today ${formatShortDuration(todaySeconds * 1000L)}",
+            style = TextStyle(
+                fontFamily = FontFamily.Monospace,
+                color = CobaltTextMuted,
+                fontSize = 12.sp,
+                fontFeatureSettings = "tnum",
+            ),
+        )
+    }
 
     Spacer(modifier = Modifier.height(16.dp))
 
     Text(
-        text = "Mode",
-        color = Slate400,
-        fontSize = 11.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = 0.4.sp,
+        text = "LOCATION",
+        style = TextStyle(
+            fontFamily = FontFamily.Monospace,
+            color = CobaltTextMuted,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.8.sp,
+        ),
     )
-    Spacer(modifier = Modifier.height(4.dp))
+    Spacer(modifier = Modifier.height(6.dp))
     SegmentedSelector(
-        options = listOf("remote" to "Remote", "in-office" to "In-Office"),
+        options = listOf("remote" to "Remote", "in-office" to "Office"),
         selected = selectedLocation,
         enabled = !isMutating,
+        activeTint = accent,
         onSelect = onSelectLocation,
     )
 
     Spacer(modifier = Modifier.height(12.dp))
 
     Text(
-        text = "Target",
-        color = Slate400,
-        fontSize = 11.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = 0.4.sp,
+        text = "TARGET",
+        style = TextStyle(
+            fontFamily = FontFamily.Monospace,
+            color = CobaltTextMuted,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.8.sp,
+        ),
     )
-    Spacer(modifier = Modifier.height(4.dp))
+    Spacer(modifier = Modifier.height(6.dp))
     SegmentedSelector(
         options = listOf(240 to "4h", 360 to "6h", 480 to "8h", 0 to "Open"),
         selected = selectedTargetMinutes,
         enabled = !isMutating,
+        activeTint = null,
         onSelect = onSelectTarget,
     )
 
-    Spacer(modifier = Modifier.height(20.dp))
+    Spacer(modifier = Modifier.height(18.dp))
 
     Button(
         onClick = onClockIn,
@@ -1236,23 +1343,23 @@ private fun ClockedOutSection(
         modifier = Modifier
             .fillMaxWidth()
             .height(48.dp),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = ButtonDefaults.buttonColors(
-            containerColor = Emerald500,
-            contentColor = Emerald950,
-            disabledContainerColor = Slate800,
-            disabledContentColor = Slate500,
+            containerColor = accent,
+            contentColor = accentInk,
+            disabledContainerColor = CobaltElevated,
+            disabledContentColor = CobaltTextMuted,
         ),
     ) {
         if (isMutating) {
             CircularProgressIndicator(
                 modifier = Modifier.size(18.dp),
                 strokeWidth = 2.dp,
-                color = Emerald950,
+                color = accentInk,
             )
         } else {
             Text(
-                text = "Clock In",
+                text = "Clock In · ${if (isOffice) "Office" else "Remote"}",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
             )
@@ -1265,35 +1372,52 @@ private fun <T> SegmentedSelector(
     options: List<Pair<T, String>>,
     selected: T,
     enabled: Boolean,
+    activeTint: Color?,
     onSelect: (T) -> Unit,
 ) {
-    Row(
+    Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .height(44.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(Slate800)
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .height(44.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = CobaltElevated.copy(alpha = 0.8f),
+        border = BorderStroke(1.dp, CobaltHairline),
     ) {
-        options.forEach { (value, label) ->
-            val isSelected = value == selected
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(36.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (isSelected) Slate700 else Color.Transparent)
-                    .clickable(enabled = enabled) { onSelect(value) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = label,
-                    color = if (isSelected) Slate50 else Slate400,
-                    fontSize = 13.sp,
-                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                )
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            options.forEach { (value, label) ->
+                val isSelected = value == selected
+                val bg = when {
+                    !isSelected -> Color.Transparent
+                    activeTint != null -> activeTint.copy(alpha = 0.16f)
+                    else -> Color.White.copy(alpha = 0.10f)
+                }
+                val fg = when {
+                    !isSelected -> CobaltTextMuted
+                    activeTint != null -> activeTint
+                    else -> CobaltTextPrimary
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(bg)
+                        .clickable(enabled = enabled) { onSelect(value) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        color = fg,
+                        fontSize = 12.sp,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    )
+                }
             }
         }
     }
@@ -1304,18 +1428,18 @@ private fun SetupCardContent(
     onClose: () -> Unit,
     onOpenMainApp: () -> Unit,
 ) {
-    Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
+    Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
         CardHeader(
             isClockedIn = false,
-            locationLabel = null,
+            location = null,
             showSpinner = false,
             onOpenMainApp = onOpenMainApp,
             onClose = onClose,
         )
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(14.dp))
         Text(
             text = "Setup required",
-            color = Slate50,
+            color = CobaltTextPrimary,
             fontSize = 18.sp,
             fontWeight = FontWeight.SemiBold,
         )
@@ -1325,10 +1449,10 @@ private fun SetupCardContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp),
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = Emerald500,
-                contentColor = Emerald950,
+                containerColor = CobaltRemote,
+                contentColor = CobaltRemoteInk,
             ),
         ) {
             Text(
@@ -1338,12 +1462,6 @@ private fun SetupCardContent(
             )
         }
     }
-}
-
-private fun formatLocationLabel(location: String?): String? = when (location) {
-    "in-office" -> "In-Office"
-    "remote" -> "Remote"
-    else -> null
 }
 
 private fun formatLocalTime(epochMs: Long): String {

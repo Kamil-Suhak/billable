@@ -150,7 +150,7 @@ class WorkStatus {
         (isClockedIn && latestEvent?.eventType == 'clock_in'
             ? latestEvent?.location
             : null);
-    if (loc == 'in-office') return 'In-Office';
+    if (loc == 'in-office') return 'Office';
     if (loc == 'remote') return 'Remote';
     return null;
   }
