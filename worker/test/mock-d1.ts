@@ -1,11 +1,12 @@
 import type { D1Database, D1PreparedStatement, D1Result, D1Response } from '@cloudflare/workers-types';
-import type { DeviceRow, EventRow, ProcessedRequestRow, WorkStateRow } from '../src/types';
+import type { DeviceRow, EventRow, MonthlyPlanRow, ProcessedRequestRow, WorkStateRow } from '../src/types';
 
 export class MockD1Database implements Partial<D1Database> {
   public devices: DeviceRow[] = [];
   public workState: Map<string, WorkStateRow> = new Map();
   public events: EventRow[] = [];
   public processedRequests: Map<string, ProcessedRequestRow> = new Map();
+  public monthlyPlans: Map<string, MonthlyPlanRow> = new Map();
 
   prepare(query: string): D1PreparedStatement {
     return new MockPreparedStatement(this, query) as unknown as D1PreparedStatement;
@@ -18,6 +19,9 @@ export class MockD1Database implements Partial<D1Database> {
     );
     const processedSnapshot = new Map(
       Array.from(this.processedRequests.entries()).map(([k, v]) => [k, { ...v }])
+    );
+    const monthlyPlansSnapshot = new Map(
+      Array.from(this.monthlyPlans.entries()).map(([k, v]) => [k, { ...v }])
     );
 
     const results: D1Result<T>[] = [];
@@ -33,6 +37,7 @@ export class MockD1Database implements Partial<D1Database> {
       this.events = eventsSnapshot;
       this.workState = workStateSnapshot;
       this.processedRequests = processedSnapshot;
+      this.monthlyPlans = monthlyPlansSnapshot;
       throw err;
     }
   }
@@ -143,6 +148,13 @@ export class MockPreparedStatement {
       const id = this.boundArgs[0] as string;
       const userId = this.boundArgs[1] as string;
       const found = this.db.events.find((e) => e.id === id && e.user_id === userId);
+      return (found as unknown as T) ?? null;
+    }
+
+    if (q.includes('FROM monthly_plans WHERE user_id = ? AND month_key = ?')) {
+      const userId = this.boundArgs[0] as string;
+      const monthKey = this.boundArgs[1] as string;
+      const found = this.db.monthlyPlans.get(`${userId}::${monthKey}`) ?? null;
       return (found as unknown as T) ?? null;
     }
 
@@ -292,6 +304,7 @@ export class MockPreparedStatement {
       } else if (q.includes('WHERE EXISTS')) {
         const eventType = q.includes("'clock_in'") ? 'clock_in' : 'clock_out';
         const expectedState = q.includes("state = 'clocked_out'") ? 'clocked_out' : 'clocked_in';
+        const reason = q.includes("'Location switch'") ? 'Location switch' : null;
         const id = this.boundArgs[0] as string;
         const requestId = this.boundArgs[1] as string;
         const userId = this.boundArgs[2] as string;
@@ -317,7 +330,7 @@ export class MockPreparedStatement {
             source,
             occurred_at_utc: occurredAtUtc,
             created_at_utc: createdAtUtc,
-            reason: null,
+            reason,
             location,
           });
           changes = 1;
@@ -538,6 +551,28 @@ export class MockPreparedStatement {
           });
           changes = 1;
         }
+      } else if (q.includes('SET active_since_utc = ?')) {
+        const activeSince = (this.boundArgs[0] as string) ?? null;
+        const targetClockOutUtc = (this.boundArgs[1] as string) ?? null;
+        const nextVersion = this.boundArgs[2] as number;
+        const updatedAt = this.boundArgs[3] as string;
+        const userId = this.boundArgs[4] as string;
+        const expectedVersion = this.boundArgs[5] as number;
+        const existing = this.db.workState.get(userId);
+        if (
+          existing &&
+          existing.state === 'clocked_in' &&
+          existing.version === expectedVersion
+        ) {
+          this.db.workState.set(userId, {
+            ...existing,
+            active_since_utc: activeSince,
+            target_clock_out_utc: targetClockOutUtc,
+            version: nextVersion,
+            updated_at_utc: updatedAt,
+          });
+          changes = 1;
+        }
       } else {
         throw new Error(`MockD1Database: unrecognized UPDATE work_state query: ${q}`);
       }
@@ -548,7 +583,15 @@ export class MockPreparedStatement {
       let responseJson = '';
       let createdAtUtc = '';
 
-      if (this.boundArgs.length >= 5) {
+      if (q.includes("'switch_location'")) {
+        operation = 'switch_location';
+        responseJson = this.boundArgs[2] as string;
+        createdAtUtc = this.boundArgs[3] as string;
+      } else if (this.boundArgs.length >= 5 && !q.includes('WHERE EXISTS (SELECT 1 FROM events WHERE id = ?)')) {
+        operation = this.boundArgs[2] as string;
+        responseJson = this.boundArgs[3] as string;
+        createdAtUtc = this.boundArgs[4] as string;
+      } else if (q.includes('WHERE EXISTS (SELECT 1 FROM events WHERE id = ?)') && this.boundArgs.length >= 6) {
         operation = this.boundArgs[2] as string;
         responseJson = this.boundArgs[3] as string;
         createdAtUtc = this.boundArgs[4] as string;
@@ -561,7 +604,9 @@ export class MockPreparedStatement {
 
       let whereOk = true;
       if (q.includes('WHERE EXISTS (SELECT 1 FROM events WHERE id = ?)')) {
-        const requiredEventId = this.boundArgs[5] as string;
+        const requiredEventId = q.includes("'switch_location'")
+          ? (this.boundArgs[4] as string)
+          : (this.boundArgs[5] as string);
         whereOk = this.db.events.some((e) => e.id === requiredEventId);
       } else if (q.includes('WHERE NOT EXISTS (SELECT 1 FROM events WHERE id = ?)')) {
         const deletedEventId = this.boundArgs[5] as string;
@@ -599,6 +644,31 @@ export class MockPreparedStatement {
           throw new Error('UNIQUE constraint failed: processed_requests.request_id');
         }
       }
+    } else if (q.includes('INSERT INTO monthly_plans')) {
+      const userId = this.boundArgs[0] as string;
+      const monthKey = this.boundArgs[1] as string;
+      const strategy = this.boundArgs[2] as MonthlyPlanRow['strategy'];
+      const roundingMinutes = this.boundArgs[3] as 30 | 60;
+      const excludedDatesJson = this.boundArgs[4] as string;
+      const pinnedShiftsJson = this.boundArgs[5] as string;
+      const baselinePlanJson = this.boundArgs[6] as string;
+      const submittedAtUtc = (this.boundArgs[7] as string | null) ?? null;
+      const updatedAtUtc = this.boundArgs[8] as string;
+
+      const key = `${userId}::${monthKey}`;
+      const existing = this.db.monthlyPlans.get(key);
+      this.db.monthlyPlans.set(key, {
+        user_id: userId,
+        month_key: monthKey,
+        strategy,
+        rounding_minutes: roundingMinutes,
+        excluded_dates_json: excludedDatesJson,
+        pinned_shifts_json: pinnedShiftsJson,
+        baseline_plan_json: baselinePlanJson,
+        submitted_at_utc: submittedAtUtc ?? existing?.submitted_at_utc ?? null,
+        updated_at_utc: updatedAtUtc,
+      });
+      changes = 1;
     } else {
       throw new Error(`MockD1Database: unrecognized run() query: ${q}`);
     }

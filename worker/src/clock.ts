@@ -5,6 +5,8 @@ import type {
   EventRow,
   EventSource,
   StatusResponse,
+  SwitchLocationRequestBody,
+  SwitchLocationResponse,
   UndoRequestBody,
   UndoResponse,
   UpdateTargetRequestBody,
@@ -1081,3 +1083,267 @@ export async function handleUpdateTarget(
 
   return getStatus(db, DEFAULT_USER_ID, now);
 }
+
+export const MAX_COMMUTE_MINUTES = 180;
+
+export function validateSwitchLocationRequest(body: unknown): SwitchLocationRequestBody {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw new AppError('VALIDATION_ERROR', 'Request body must be a JSON object.', 400);
+  }
+
+  const record = body as Record<string, unknown>;
+  const { requestId, source, newLocation, commuteMinutes } = record;
+
+  if (typeof requestId !== 'string' || requestId.trim().length === 0) {
+    throw new AppError('INVALID_REQUEST_ID', 'requestId must be a non-empty string.', 400);
+  }
+  if (requestId.length > 128) {
+    throw new AppError('INVALID_REQUEST_ID', 'requestId exceeds maximum length of 128.', 400);
+  }
+
+  if (typeof source !== 'string' || !VALID_SOURCES.has(source as EventSource)) {
+    throw new AppError(
+      'INVALID_SOURCE',
+      `source must be one of: ${Array.from(VALID_SOURCES).join(', ')}`,
+      400,
+      requestId
+    );
+  }
+
+  if (typeof newLocation !== 'string' || !VALID_LOCATIONS.has(newLocation as WorkLocation)) {
+    throw new AppError(
+      'INVALID_LOCATION',
+      `newLocation must be one of: ${Array.from(VALID_LOCATIONS).join(', ')}`,
+      400,
+      requestId
+    );
+  }
+
+  let validatedCommute = 0;
+  if (commuteMinutes !== undefined && commuteMinutes !== null) {
+    if (
+      typeof commuteMinutes !== 'number' ||
+      !Number.isInteger(commuteMinutes) ||
+      commuteMinutes < 0 ||
+      commuteMinutes > MAX_COMMUTE_MINUTES
+    ) {
+      throw new AppError(
+        'INVALID_COMMUTE',
+        `commuteMinutes must be an integer between 0 and ${MAX_COMMUTE_MINUTES}.`,
+        400,
+        requestId
+      );
+    }
+    validatedCommute = commuteMinutes;
+  }
+
+  return {
+    requestId: requestId.trim(),
+    source: source as EventSource,
+    newLocation: newLocation as WorkLocation,
+    commuteMinutes: validatedCommute,
+  };
+}
+
+/**
+ * Atomically ends the currently active shift and starts a new shift at the opposite
+ * location inside a single version-guarded db.batch transaction.
+ * Preserves remaining target duration when commuteMinutes > 0.
+ */
+export async function handleSwitchLocation(
+  db: D1Database,
+  deviceId: string,
+  req: SwitchLocationRequestBody,
+  now: Date = new Date()
+): Promise<SwitchLocationResponse> {
+  const { requestId, source, newLocation } = req;
+  const commuteMinutes = req.commuteMinutes ?? 0;
+  const nowIso = now.toISOString();
+
+  // 1. Idempotency check
+  const cached = await db
+    .prepare('SELECT response_json FROM processed_requests WHERE request_id = ?')
+    .bind(requestId)
+    .first<Pick<ProcessedRequestRow, 'response_json'>>();
+
+  if (cached) {
+    return JSON.parse(cached.response_json) as SwitchLocationResponse;
+  }
+
+  // 2. Verify active state
+  const stateRow = await db
+    .prepare(
+      'SELECT user_id, state, active_since_utc, target_clock_out_utc, version, updated_at_utc FROM work_state WHERE user_id = ?'
+    )
+    .bind(DEFAULT_USER_ID)
+    .first<WorkStateRow>();
+
+  if (!stateRow || stateRow.state !== 'clocked_in' || !stateRow.active_since_utc) {
+    throw new AppError(
+      'NOT_CLOCKED_IN',
+      'Cannot switch location while clocked out.',
+      409,
+      requestId
+    );
+  }
+
+  const latestClockIn = await db
+    .prepare(
+      "SELECT location FROM events WHERE user_id = ? AND event_type = 'clock_in' ORDER BY occurred_at_utc DESC, created_at_utc DESC, rowid DESC LIMIT 1"
+    )
+    .bind(DEFAULT_USER_ID)
+    .first<{ location?: WorkLocation | null }>();
+
+  const previousLocation: WorkLocation = latestClockIn?.location ?? 'remote';
+  if (previousLocation === newLocation) {
+    throw new AppError(
+      'LOCATION_UNCHANGED',
+      `Already clocked in as ${newLocation}.`,
+      409,
+      requestId
+    );
+  }
+
+  // 3. Compute split timestamps
+  const activeStartMs = truncateToMinute(stateRow.active_since_utc).getTime();
+  const clockOutMs = Math.max(activeStartMs, truncateToMinute(now).getTime());
+  const clockOutAtUtc = new Date(clockOutMs).toISOString();
+  const newClockInMs = clockOutMs + commuteMinutes * 60_000;
+  const newClockInAtUtc = new Date(newClockInMs).toISOString();
+
+  // 4. Target carry-over rule: walking home never eats into remaining target duration
+  let newTargetClockOutUtc: string | null = null;
+  if (stateRow.target_clock_out_utc) {
+    const oldTargetMs = truncateToMinute(stateRow.target_clock_out_utc).getTime();
+    const remainingTargetMs = Math.max(60_000, oldTargetMs - clockOutMs);
+    newTargetClockOutUtc = new Date(newClockInMs + remainingTargetMs).toISOString();
+  }
+
+  // 5. Compute updated totals (completed first leg + ongoing second leg starting at newClockInAtUtc)
+  const completedLegSeconds = Math.max(0, Math.floor((clockOutMs - activeStartMs) / 1000));
+  const { dateString: legDate, monthString: legMonth } = getWarsawDateComponents(new Date(activeStartMs));
+  const { dateString: todayStr, monthString: currMonth } = getWarsawDateComponents(now);
+  const prevTotals = await calculateDurations(db, DEFAULT_USER_ID, 'clocked_out', null, now);
+
+  const outEventId = crypto.randomUUID();
+  const inEventId = crypto.randomUUID();
+  const outRequestId = `${requestId}:out`;
+  const inRequestId = `${requestId}:in`;
+  const inCreatedAtUtc = new Date(now.getTime() + 1).toISOString();
+  const nextVersion = stateRow.version + 1;
+
+  const response: SwitchLocationResponse = {
+    state: 'clocked_in',
+    changed: true,
+    previousLocation,
+    newLocation,
+    commuteMinutes,
+    clockOutAtUtc,
+    newClockInAtUtc,
+    activeSince: newClockInAtUtc,
+    targetClockOutUtc: newTargetClockOutUtc,
+    serverTime: nowIso,
+    todaySeconds: prevTotals.todaySeconds + (legDate === todayStr ? completedLegSeconds : 0),
+    monthSeconds: prevTotals.monthSeconds + (legMonth === currMonth ? completedLegSeconds : 0),
+    latestEvent: {
+      id: inEventId,
+      eventType: 'clock_in',
+      occurredAtUtc: newClockInAtUtc,
+      createdAtUtc: inCreatedAtUtc,
+      location: newLocation,
+    },
+  };
+
+  const responseJson = JSON.stringify(response);
+
+  // 6. Execute atomic version-guarded batch
+  const batchResults = await db.batch([
+    db
+      .prepare(
+        `INSERT INTO events (id, request_id, user_id, device_id, event_type, source, occurred_at_utc, created_at_utc, reason, location)
+         SELECT ?, ?, ?, ?, 'clock_out', ?, ?, ?, 'Location switch', ?
+         WHERE EXISTS (
+           SELECT 1 FROM work_state WHERE user_id = ? AND state = 'clocked_in' AND version = ?
+         )`
+      )
+      .bind(
+        outEventId,
+        outRequestId,
+        DEFAULT_USER_ID,
+        deviceId,
+        source,
+        clockOutAtUtc,
+        nowIso,
+        previousLocation,
+        DEFAULT_USER_ID,
+        stateRow.version
+      ),
+    db
+      .prepare(
+        `INSERT INTO events (id, request_id, user_id, device_id, event_type, source, occurred_at_utc, created_at_utc, reason, location)
+         SELECT ?, ?, ?, ?, 'clock_in', ?, ?, ?, 'Location switch', ?
+         WHERE EXISTS (
+           SELECT 1 FROM work_state WHERE user_id = ? AND state = 'clocked_in' AND version = ?
+         )`
+      )
+      .bind(
+        inEventId,
+        inRequestId,
+        DEFAULT_USER_ID,
+        deviceId,
+        source,
+        newClockInAtUtc,
+        inCreatedAtUtc,
+        newLocation,
+        DEFAULT_USER_ID,
+        stateRow.version
+      ),
+    db
+      .prepare(
+        `UPDATE work_state
+         SET active_since_utc = ?,
+             target_clock_out_utc = ?,
+             version = ?,
+             updated_at_utc = ?
+         WHERE user_id = ? AND state = 'clocked_in' AND version = ?`
+      )
+      .bind(
+        newClockInAtUtc,
+        newTargetClockOutUtc,
+        nextVersion,
+        nowIso,
+        DEFAULT_USER_ID,
+        stateRow.version
+      ),
+    db
+      .prepare(
+        `INSERT INTO processed_requests (request_id, user_id, operation, response_json, created_at_utc)
+         SELECT ?, ?, 'switch_location', ?, ?
+         WHERE EXISTS (SELECT 1 FROM events WHERE id = ?)`
+      )
+      .bind(requestId, DEFAULT_USER_ID, responseJson, nowIso, inEventId),
+  ]);
+
+  if (
+    (batchResults[0]?.meta?.changes ?? 0) === 0 ||
+    (batchResults[1]?.meta?.changes ?? 0) === 0 ||
+    (batchResults[2]?.meta?.changes ?? 0) === 0
+  ) {
+    const racedCached = await db
+      .prepare('SELECT response_json FROM processed_requests WHERE request_id = ?')
+      .bind(requestId)
+      .first<{ response_json: string }>();
+    if (racedCached) {
+      return JSON.parse(racedCached.response_json) as SwitchLocationResponse;
+    }
+    throw new AppError(
+      'STATE_CONFLICT',
+      'Work state changed concurrently while switching location. Please retry.',
+      409,
+      requestId
+    );
+  }
+
+  return response;
+}
+

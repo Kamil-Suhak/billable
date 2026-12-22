@@ -4,10 +4,12 @@ import { authenticateDevice } from './auth';
 import {
   handleClockIn,
   handleClockOut,
+  handleSwitchLocation,
   handleUndo,
   handleUpdateTarget,
   materializeAutoClockOutIfDue,
   validateClockRequest,
+  validateSwitchLocationRequest,
   validateUndoRequest,
   validateUpdateTargetRequest,
   DEFAULT_USER_ID,
@@ -24,9 +26,26 @@ import {
   validateReportRequest,
   generateReport,
   getLatestReport,
-  getContractProfile,
+  getContractProfileWithAssets,
+  updateContractProfile,
+  validateAndPutSignatureAsset,
+  validateAndPutTemplateAsset,
+  SIGNATURE_ASSET_KEY,
+  TEMPLATE_ASSET_KEY,
+  DOCX_MIME_TYPE,
+  MAX_SIGNATURE_BYTES,
+  MAX_TEMPLATE_BYTES,
   runScheduledMonthlyReport,
 } from './reports/report_service';
+import {
+  computeMonthForecast,
+  getMonthlyPlan,
+  saveMonthlyPlan,
+  getWidgetForecast,
+  validateForecastRequest,
+  validateMonthKey,
+  validateSavePlanRequest,
+} from './forecast';
 
 const MAX_BODY_BYTES = 64 * 1024; // 64 KB
 
@@ -62,6 +81,51 @@ function safeDecodePathSegment(raw: string, correlationId: string): string {
   } catch {
     throw new AppError('VALIDATION_ERROR', 'Malformed URL encoding in path segment.', 400, correlationId);
   }
+}
+
+async function readBinaryUpload(
+  request: Request,
+  maxBytes: number,
+  correlationId: string
+): Promise<Uint8Array> {
+  const contentLength = request.headers.get('content-length');
+  // Allow slight overhead for multipart framing when checking Content-Length header
+  const contentType = request.headers.get('content-type') ?? '';
+  const isMultipart = contentType.toLowerCase().includes('multipart/form-data');
+  const headerCap = isMultipart ? maxBytes + 64 * 1024 : maxBytes;
+
+  if (contentLength && parseInt(contentLength, 10) > headerCap) {
+    throw new AppError('PAYLOAD_TOO_LARGE', `Upload exceeds ${maxBytes} byte limit.`, 413, correlationId);
+  }
+
+  if (isMultipart) {
+    let formData: FormData;
+    try {
+      formData = await request.formData();
+    } catch {
+      throw new AppError('VALIDATION_ERROR', 'Malformed multipart/form-data upload.', 400, correlationId);
+    }
+    let fileEntry: File | null = null;
+    for (const value of formData.values()) {
+      if (value instanceof File) {
+        fileEntry = value;
+        break;
+      }
+    }
+    if (!fileEntry) {
+      throw new AppError('VALIDATION_ERROR', 'No file field found in multipart upload.', 400, correlationId);
+    }
+    if (fileEntry.size > maxBytes) {
+      throw new AppError('PAYLOAD_TOO_LARGE', `Upload exceeds ${maxBytes} byte limit.`, 413, correlationId);
+    }
+    return new Uint8Array(await fileEntry.arrayBuffer());
+  }
+
+  const buf = new Uint8Array(await request.arrayBuffer());
+  if (buf.byteLength > maxBytes) {
+    throw new AppError('PAYLOAD_TOO_LARGE', `Upload exceeds ${maxBytes} byte limit.`, 413, correlationId);
+  }
+  return buf;
 }
 
 function getAllowedOrigin(request: Request, env: Env): string | null {
@@ -372,22 +436,306 @@ function matchAuthenticatedApiRoute(ctx: ApiRouteContext): AuthenticatedRouteHan
     };
   }
 
+  if (pathname === '/api/v1/shift/switch-location' && method === 'POST') {
+    return async (deviceId) => {
+      const rawBody = await parseJsonBody(request, correlationId);
+      const switchReq = validateSwitchLocationRequest(rawBody);
+      const result = await handleSwitchLocation(env.DB, deviceId, switchReq);
+
+      console.log(
+        JSON.stringify({
+          correlationId,
+          operation: 'switch-location',
+          deviceId,
+          previousLocation: result.previousLocation,
+          newLocation: result.newLocation,
+          commuteMinutes: result.commuteMinutes,
+          latencyMs: Date.now() - startTime,
+          result: 'ok',
+        })
+      );
+
+      return jsonResponse(result, 200, standardHeaders);
+    };
+  }
+
+  if (pathname === '/api/v1/forecast/month' && method === 'POST') {
+    return async (deviceId) => {
+      const rawBody = await parseJsonBody(request, correlationId);
+      const req = validateForecastRequest(rawBody);
+      const forecast = await computeMonthForecast({
+        db: env.DB,
+        bucket: env.REPORTS_BUCKET,
+        userId: DEFAULT_USER_ID,
+        req,
+      });
+
+      console.log(
+        JSON.stringify({
+          correlationId,
+          operation: 'forecast-month',
+          deviceId,
+          month: req.month,
+          strategy: req.strategy,
+          isFeasible: forecast.summary.isFeasible,
+          plannedNewDays: forecast.summary.plannedNewDays,
+          latencyMs: Date.now() - startTime,
+          result: 'ok',
+        })
+      );
+
+      return jsonResponse(forecast, 200, standardHeaders);
+    };
+  }
+
+  if (pathname.startsWith('/api/v1/forecast/plan/') && method === 'GET') {
+    return async (deviceId) => {
+      const rawMonth = safeDecodePathSegment(
+        pathname.slice('/api/v1/forecast/plan/'.length),
+        correlationId
+      );
+      const month = validateMonthKey(rawMonth);
+      const plan = await getMonthlyPlan(env.DB, DEFAULT_USER_ID, month);
+
+      console.log(
+        JSON.stringify({
+          correlationId,
+          operation: 'get-forecast-plan',
+          deviceId,
+          month,
+          found: plan !== null,
+          latencyMs: Date.now() - startTime,
+          result: 'ok',
+        })
+      );
+
+      return jsonResponse(plan, 200, standardHeaders);
+    };
+  }
+
+  if (pathname.startsWith('/api/v1/forecast/plan/') && method === 'PUT') {
+    return async (deviceId) => {
+      const rawMonth = safeDecodePathSegment(
+        pathname.slice('/api/v1/forecast/plan/'.length),
+        correlationId
+      );
+      const rawBody = await parseJsonBody(request, correlationId);
+      const req = validateSavePlanRequest(rawMonth, rawBody);
+      const forecast = await saveMonthlyPlan(
+        env.DB,
+        env.REPORTS_BUCKET,
+        DEFAULT_USER_ID,
+        req
+      );
+
+      console.log(
+        JSON.stringify({
+          correlationId,
+          operation: 'save-forecast-plan',
+          deviceId,
+          month: req.month,
+          strategy: req.strategy,
+          isFeasible: forecast.summary.isFeasible,
+          latencyMs: Date.now() - startTime,
+          result: 'ok',
+        })
+      );
+
+      return jsonResponse(forecast, 200, standardHeaders);
+    };
+  }
+
+  if (pathname === '/api/v1/forecast/widget' && method === 'GET') {
+    return async (deviceId) => {
+      const { payload, etag } = await getWidgetForecast({
+        db: env.DB,
+        bucket: env.REPORTS_BUCKET,
+        userId: DEFAULT_USER_ID,
+      });
+      const widgetHeaders = { ...standardHeaders, ETag: etag };
+
+      if (matchesIfNoneMatch(request.headers.get('If-None-Match'), etag)) {
+        console.log(
+          JSON.stringify({
+            correlationId,
+            operation: 'forecast-widget',
+            deviceId,
+            latencyMs: Date.now() - startTime,
+            result: 'not_modified',
+          })
+        );
+        return new Response(null, {
+          status: 304,
+          headers: widgetHeaders,
+        });
+      }
+
+      console.log(
+        JSON.stringify({
+          correlationId,
+          operation: 'forecast-widget',
+          deviceId,
+          month: payload.month,
+          state: payload.state,
+          latencyMs: Date.now() - startTime,
+          result: 'ok',
+        })
+      );
+
+      return jsonResponse(payload, 200, widgetHeaders);
+    };
+  }
+
   if (pathname === '/api/v1/reports/contract-profile' && method === 'GET') {
     return async (deviceId) => {
-      const profile = await getContractProfile(env.REPORTS_BUCKET);
+      const profile = await getContractProfileWithAssets(env.REPORTS_BUCKET);
 
       console.log(
         JSON.stringify({
           correlationId,
           operation: 'get-contract-profile',
           deviceId,
-          monthlyHours: profile?.monthlyHours ?? 80,
+          monthlyHours: profile.monthlyHours ?? 80,
           latencyMs: Date.now() - startTime,
           result: 'ok',
         })
       );
 
-      return jsonResponse(profile ?? { monthlyHours: 80 }, 200, standardHeaders);
+      return jsonResponse(profile, 200, standardHeaders);
+    };
+  }
+
+  if (pathname === '/api/v1/reports/contract-profile' && method === 'PUT') {
+    return async (deviceId) => {
+      const rawBody = await parseJsonBody(request, correlationId);
+      const updated = await updateContractProfile(env.REPORTS_BUCKET, rawBody);
+
+      console.log(
+        JSON.stringify({
+          correlationId,
+          operation: 'put-contract-profile',
+          deviceId,
+          monthlyHours: updated.monthlyHours,
+          regimesCount: updated.regimes?.length ?? 0,
+          latencyMs: Date.now() - startTime,
+          result: 'ok',
+        })
+      );
+
+      return jsonResponse(updated, 200, standardHeaders);
+    };
+  }
+
+  if (pathname === '/api/v1/reports/assets/signature' && method === 'GET') {
+    return async (deviceId) => {
+      if (!env.REPORTS_BUCKET) {
+        throw new AppError(
+          'STORAGE_NOT_CONFIGURED',
+          'Cloud storage bucket is not configured on the server.',
+          503,
+          correlationId
+        );
+      }
+      const object = await env.REPORTS_BUCKET.get(SIGNATURE_ASSET_KEY);
+      if (!object) {
+        throw new AppError('ASSET_NOT_FOUND', 'Signature image was not found.', 404, correlationId);
+      }
+
+      console.log(
+        JSON.stringify({
+          correlationId,
+          operation: 'get-signature-asset',
+          deviceId,
+          latencyMs: Date.now() - startTime,
+          result: 'ok',
+        })
+      );
+
+      return new Response(object.body, {
+        status: 200,
+        headers: {
+          ...standardHeaders,
+          'Content-Type': 'image/png',
+          'Cache-Control': 'no-store',
+        },
+      });
+    };
+  }
+
+  if (pathname === '/api/v1/reports/assets/signature' && method === 'PUT') {
+    return async (deviceId) => {
+      const bytes = await readBinaryUpload(request, MAX_SIGNATURE_BYTES, correlationId);
+      const meta = await validateAndPutSignatureAsset(env.REPORTS_BUCKET, bytes);
+
+      console.log(
+        JSON.stringify({
+          correlationId,
+          operation: 'put-signature-asset',
+          deviceId,
+          sizeBytes: meta.sizeBytes,
+          latencyMs: Date.now() - startTime,
+          result: 'ok',
+        })
+      );
+
+      return jsonResponse(meta, 200, standardHeaders);
+    };
+  }
+
+  if (pathname === '/api/v1/reports/assets/template' && method === 'GET') {
+    return async (deviceId) => {
+      if (!env.REPORTS_BUCKET) {
+        throw new AppError(
+          'STORAGE_NOT_CONFIGURED',
+          'Cloud storage bucket is not configured on the server.',
+          503,
+          correlationId
+        );
+      }
+      const object = await env.REPORTS_BUCKET.get(TEMPLATE_ASSET_KEY);
+      if (!object) {
+        throw new AppError('ASSET_NOT_FOUND', 'Template .docx file was not found.', 404, correlationId);
+      }
+
+      console.log(
+        JSON.stringify({
+          correlationId,
+          operation: 'get-template-asset',
+          deviceId,
+          latencyMs: Date.now() - startTime,
+          result: 'ok',
+        })
+      );
+
+      return new Response(object.body, {
+        status: 200,
+        headers: {
+          ...standardHeaders,
+          'Content-Type': DOCX_MIME_TYPE,
+          'Content-Disposition': 'attachment; filename="umowa-zlecenie.docx"',
+          'Cache-Control': 'no-store',
+        },
+      });
+    };
+  }
+
+  if (pathname === '/api/v1/reports/assets/template' && method === 'PUT') {
+    return async (deviceId) => {
+      const bytes = await readBinaryUpload(request, MAX_TEMPLATE_BYTES, correlationId);
+      const meta = await validateAndPutTemplateAsset(env.REPORTS_BUCKET, bytes);
+
+      console.log(
+        JSON.stringify({
+          correlationId,
+          operation: 'put-template-asset',
+          deviceId,
+          sizeBytes: meta.sizeBytes,
+          latencyMs: Date.now() - startTime,
+          result: 'ok',
+        })
+      );
+
+      return jsonResponse(meta, 200, standardHeaders);
     };
   }
 
@@ -501,7 +849,7 @@ export default {
       'Referrer-Policy': 'strict-origin-when-cross-origin',
       'Vary': 'Origin',
       'Cache-Control': 'no-store, no-cache, must-revalidate',
-      'Access-Control-Allow-Methods': 'GET, POST, PATCH, OPTIONS',
+      'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, OPTIONS',
       'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Correlation-ID, If-None-Match',
       'Access-Control-Expose-Headers':
         'Content-Disposition, X-Total-Hours, X-Total-Shifts, X-Correlation-ID, ETag',
