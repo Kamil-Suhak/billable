@@ -155,13 +155,39 @@ export interface PlannedShiftItem {
   durationMinutes: number;
 }
 
-export interface ContractProfile {
-  contractorName: string;
-  contractDate: string;
-  hourlyRatePln: number;
-  monthlyHours: number;
-  grossAmountPln?: number;
-  issuePlace?: string;
+export type {
+  ContractAssetMeta,
+  ContractAssetsInfo,
+  ContractProfile,
+  ContractProfileResponse,
+  ContractRegime,
+} from './reports/contract_types';
+
+export interface SwitchLocationRequestBody {
+  requestId: string;
+  source: EventSource;
+  newLocation: WorkLocation;
+  commuteMinutes?: number;
+}
+
+export interface SwitchLocationResponse extends CommandResponse {
+  previousLocation: WorkLocation;
+  newLocation: WorkLocation;
+  commuteMinutes: number;
+  clockOutAtUtc: string;
+  newClockInAtUtc: string;
+}
+
+export interface MonthlyPlanRow {
+  user_id: string;
+  month_key: string;
+  strategy: 'habit' | 'frontload' | 'compact';
+  rounding_minutes: 30 | 60;
+  excluded_dates_json: string;
+  pinned_shifts_json: string;
+  baseline_plan_json: string;
+  submitted_at_utc: string | null;
+  updated_at_utc: string;
 }
 
 export interface ReportOptions {

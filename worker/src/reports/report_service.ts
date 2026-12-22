@@ -1,6 +1,10 @@
 import type { D1Database, R2Bucket } from '@cloudflare/workers-types';
 import type {
+  ContractAssetMeta,
+  ContractAssetsInfo,
   ContractProfile,
+  ContractProfileResponse,
+  ContractRegime,
   EventRow,
   GenerateReportRequestBody,
   PlannedShiftItem,
@@ -10,17 +14,19 @@ import type {
   ReportStats,
   ShiftSummaryItem,
 } from '../types';
+import { isValidYmd, materializeProfileForDate, resolveRegimeForDate } from './contract_types';
 import { AppError } from '../errors';
 import { DEFAULT_USER_ID } from '../clock';
 import {
   formatDuration,
   getCurrentWarsawMonthRangeUtc,
   getPreviousWarsawMonthRangeUtc,
+  getWarsawDateComponents,
   getWarsawMonthRangeUtc,
   warsawDateRangeToUtc,
 } from '../status';
 import { formatWarsawDate, generateExcelWorkbook } from './excel_generator';
-import { aggregateDailyContractHours, generateContractDocx } from './docx_generator';
+import { aggregateDailyContractHours, generateContractDocx, unzipBuffer } from './docx_generator';
 
 export const EXCEL_MIME_TYPE =
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -270,7 +276,8 @@ export async function generateReport(
     const queryEndIso = new Date(new Date(endIso).getTime() + 24 * 60 * 60 * 1000).toISOString();
     const events = await fetchEventsForRange(db, userId, startIso, queryEndIso, false);
 
-    const targetMonthlyHours = profile.monthlyHours ?? 80;
+    const effectiveProfile = materializeProfileForDate(profile, monthString);
+    const targetMonthlyHours = effectiveProfile.monthlyHours ?? 80;
     const requiredTotalMinutes = targetMonthlyHours * 60;
 
     const dailyRows = aggregateDailyContractHours(
@@ -297,7 +304,7 @@ export async function generateReport(
     const docxBuffer = await generateContractDocx({
       templateDocxBytes: new Uint8Array(templateBuf),
       signaturePngBytes: new Uint8Array(signatureBuf),
-      profile,
+      profile: effectiveProfile,
       dailyRows,
       issueDateWarsaw,
     });
@@ -486,3 +493,403 @@ export async function getContractProfile(
     return null;
   }
 }
+
+export const SIGNATURE_ASSET_KEY = 'templates/signature.png';
+export const TEMPLATE_ASSET_KEY = 'templates/umowa-zlecenie.docx';
+export const PROFILE_ASSET_KEY = 'templates/contract-profile.json';
+
+export const MAX_SIGNATURE_BYTES = 2 * 1024 * 1024; // 2 MB
+export const MAX_TEMPLATE_BYTES = 5 * 1024 * 1024;  // 5 MB
+
+const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const ZIP_MAGIC = [0x50, 0x4b, 0x03, 0x04];
+
+export function hasPngMagicBytes(bytes: Uint8Array): boolean {
+  if (bytes.length < PNG_MAGIC.length) return false;
+  for (let i = 0; i < PNG_MAGIC.length; i++) {
+    if (bytes[i] !== PNG_MAGIC[i]) return false;
+  }
+  return true;
+}
+
+export function hasZipMagicBytes(bytes: Uint8Array): boolean {
+  if (bytes.length < ZIP_MAGIC.length) return false;
+  for (let i = 0; i < ZIP_MAGIC.length; i++) {
+    if (bytes[i] !== ZIP_MAGIC[i]) return false;
+  }
+  return true;
+}
+
+async function headAssetMeta(
+  bucket: R2Bucket,
+  key: string
+): Promise<ContractAssetMeta> {
+  try {
+    if (typeof bucket.head === 'function') {
+      const info = await bucket.head(key);
+      if (!info) return { exists: false };
+      return {
+        exists: true,
+        sizeBytes: info.size,
+        uploadedAtUtc: info.uploaded.toISOString(),
+      };
+    }
+    const obj = await bucket.get(key);
+    if (!obj) return { exists: false };
+    return {
+      exists: true,
+      sizeBytes: obj.size,
+      uploadedAtUtc: obj.uploaded?.toISOString?.(),
+    };
+  } catch {
+    return { exists: false };
+  }
+}
+
+export async function getContractProfileWithAssets(
+  bucket?: R2Bucket
+): Promise<ContractProfileResponse> {
+  if (!bucket) {
+    return {
+      contractorName: '',
+      contractDate: '',
+      hourlyRatePln: 0,
+      monthlyHours: 80,
+      assets: {
+        signature: { exists: false },
+        template: { exists: false },
+      },
+    };
+  }
+
+  const [profile, sigMeta, tplMeta] = await Promise.all([
+    getContractProfile(bucket),
+    headAssetMeta(bucket, SIGNATURE_ASSET_KEY),
+    headAssetMeta(bucket, TEMPLATE_ASSET_KEY),
+  ]);
+
+  const assets: ContractAssetsInfo = {
+    signature: sigMeta,
+    template: tplMeta,
+  };
+
+  if (!profile) {
+    return {
+      contractorName: '',
+      contractDate: '',
+      hourlyRatePln: 0,
+      monthlyHours: 80,
+      assets,
+    };
+  }
+
+  return {
+    ...profile,
+    assets,
+  };
+}
+
+export function validateContractProfileInput(
+  body: unknown,
+  now: Date = new Date()
+): ContractProfile {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw new AppError('VALIDATION_ERROR', 'Contract profile must be a JSON object.', 400);
+  }
+  const rec = body as Record<string, unknown>;
+
+  const contractorName =
+    typeof rec.contractorName === 'string' ? rec.contractorName.trim() : '';
+  const contractDate =
+    typeof rec.contractDate === 'string' ? rec.contractDate.trim() : '';
+  const issuePlace =
+    typeof rec.issuePlace === 'string' && rec.issuePlace.trim().length > 0
+      ? rec.issuePlace.trim()
+      : 'Mielec';
+
+  const monthlyHours = rec.monthlyHours;
+  if (
+    typeof monthlyHours !== 'number' ||
+    !Number.isFinite(monthlyHours) ||
+    monthlyHours < 1 ||
+    monthlyHours > 300
+  ) {
+    throw new AppError(
+      'VALIDATION_ERROR',
+      'monthlyHours must be a number between 1 and 300.',
+      400
+    );
+  }
+
+  const hourlyRatePln = rec.hourlyRatePln;
+  if (
+    typeof hourlyRatePln !== 'number' ||
+    !Number.isFinite(hourlyRatePln) ||
+    hourlyRatePln <= 0
+  ) {
+    throw new AppError(
+      'VALIDATION_ERROR',
+      'hourlyRatePln must be a positive number.',
+      400
+    );
+  }
+
+  let grossAmountPln: number | undefined;
+  if (rec.grossAmountPln !== undefined && rec.grossAmountPln !== null) {
+    if (
+      typeof rec.grossAmountPln !== 'number' ||
+      !Number.isFinite(rec.grossAmountPln) ||
+      rec.grossAmountPln < 0
+    ) {
+      throw new AppError(
+        'VALIDATION_ERROR',
+        'grossAmountPln must be a non-negative number.',
+        400
+      );
+    }
+    grossAmountPln = Math.round(rec.grossAmountPln * 100) / 100;
+  }
+
+  let regimes: ContractRegime[] | undefined;
+  if (rec.regimes !== undefined && rec.regimes !== null) {
+    if (!Array.isArray(rec.regimes)) {
+      throw new AppError('VALIDATION_ERROR', 'regimes must be an array.', 400);
+    }
+    const seenDates = new Set<string>();
+    regimes = [];
+    for (let i = 0; i < rec.regimes.length; i++) {
+      const item = rec.regimes[i];
+      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+        throw new AppError('VALIDATION_ERROR', `regimes[${i}] must be an object.`, 400);
+      }
+      const r = item as Record<string, unknown>;
+      const effectiveFrom =
+        typeof r.effectiveFrom === 'string' ? r.effectiveFrom.trim() : '';
+      if (!isValidYmd(effectiveFrom)) {
+        throw new AppError(
+          'VALIDATION_ERROR',
+          `regimes[${i}].effectiveFrom must be a valid YYYY-MM-DD date.`,
+          400
+        );
+      }
+      if (seenDates.has(effectiveFrom)) {
+        throw new AppError(
+          'VALIDATION_ERROR',
+          `Duplicate regime effectiveFrom date: "${effectiveFrom}".`,
+          400
+        );
+      }
+      seenDates.add(effectiveFrom);
+
+      if (
+        typeof r.monthlyHours !== 'number' ||
+        !Number.isFinite(r.monthlyHours) ||
+        r.monthlyHours < 1 ||
+        r.monthlyHours > 300
+      ) {
+        throw new AppError(
+          'VALIDATION_ERROR',
+          `regimes[${i}].monthlyHours must be between 1 and 300.`,
+          400
+        );
+      }
+
+      if (
+        typeof r.hourlyRatePln !== 'number' ||
+        !Number.isFinite(r.hourlyRatePln) ||
+        r.hourlyRatePln <= 0
+      ) {
+        throw new AppError(
+          'VALIDATION_ERROR',
+          `regimes[${i}].hourlyRatePln must be a positive number.`,
+          400
+        );
+      }
+
+      const id =
+        typeof r.id === 'string' && r.id.trim().length > 0
+          ? r.id.trim()
+          : `regime-${effectiveFrom.slice(0, 7)}`;
+
+      let rGross: number | undefined;
+      if (r.grossAmountPln !== undefined && r.grossAmountPln !== null) {
+        if (
+          typeof r.grossAmountPln !== 'number' ||
+          !Number.isFinite(r.grossAmountPln) ||
+          r.grossAmountPln < 0
+        ) {
+          throw new AppError(
+            'VALIDATION_ERROR',
+            `regimes[${i}].grossAmountPln must be a non-negative number.`,
+            400
+          );
+        }
+        rGross = Math.round(r.grossAmountPln * 100) / 100;
+      }
+
+      const rContractDate =
+        typeof r.contractDate === 'string' && r.contractDate.trim().length > 0
+          ? r.contractDate.trim()
+          : undefined;
+      const rLabel =
+        typeof r.label === 'string' && r.label.trim().length > 0
+          ? r.label.trim()
+          : undefined;
+
+      regimes.push({
+        id,
+        effectiveFrom,
+        monthlyHours: r.monthlyHours,
+        hourlyRatePln: r.hourlyRatePln,
+        ...(rGross !== undefined ? { grossAmountPln: rGross } : {}),
+        ...(rContractDate ? { contractDate: rContractDate } : {}),
+        ...(rLabel ? { label: rLabel } : {}),
+      });
+    }
+
+    regimes.sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom));
+  }
+
+  const baseProfile: ContractProfile = {
+    contractorName,
+    contractDate,
+    hourlyRatePln,
+    monthlyHours,
+    ...(grossAmountPln !== undefined ? { grossAmountPln } : {}),
+    issuePlace,
+    ...(regimes && regimes.length > 0 ? { regimes } : {}),
+  };
+
+  // Sync top-level scalar fields to the currently active regime (for legacy readers)
+  if (regimes && regimes.length > 0) {
+    const todayWarsaw = getWarsawDateComponents(now).dateString;
+    const active = resolveRegimeForDate(baseProfile, todayWarsaw);
+    baseProfile.monthlyHours = active.monthlyHours;
+    baseProfile.hourlyRatePln = active.hourlyRatePln;
+    baseProfile.grossAmountPln =
+      active.grossAmountPln ??
+      Math.round(active.monthlyHours * active.hourlyRatePln * 100) / 100;
+    if (active.contractDate) {
+      baseProfile.contractDate = active.contractDate;
+    }
+  }
+
+  return baseProfile;
+}
+
+export async function updateContractProfile(
+  bucket: R2Bucket | undefined,
+  rawBody: unknown,
+  now: Date = new Date()
+): Promise<ContractProfileResponse> {
+  if (!bucket) {
+    throw new AppError(
+      'STORAGE_NOT_CONFIGURED',
+      'Cloud storage bucket is not configured on the server.',
+      503
+    );
+  }
+  const validated = validateContractProfileInput(rawBody, now);
+  await bucket.put(PROFILE_ASSET_KEY, JSON.stringify(validated, null, 2), {
+    httpMetadata: { contentType: 'application/json' },
+  });
+  return getContractProfileWithAssets(bucket);
+}
+
+export async function validateAndPutSignatureAsset(
+  bucket: R2Bucket | undefined,
+  bytes: Uint8Array
+): Promise<ContractAssetMeta> {
+  if (!bucket) {
+    throw new AppError(
+      'STORAGE_NOT_CONFIGURED',
+      'Cloud storage bucket is not configured on the server.',
+      503
+    );
+  }
+  if (bytes.byteLength === 0) {
+    throw new AppError('VALIDATION_ERROR', 'Signature file cannot be empty.', 400);
+  }
+  if (bytes.byteLength > MAX_SIGNATURE_BYTES) {
+    throw new AppError(
+      'PAYLOAD_TOO_LARGE',
+      'Signature PNG exceeds maximum size of 2 MB.',
+      413
+    );
+  }
+  if (!hasPngMagicBytes(bytes)) {
+    throw new AppError(
+      'INVALID_FILE_FORMAT',
+      'Uploaded signature must be a valid PNG image.',
+      400
+    );
+  }
+  await bucket.put(SIGNATURE_ASSET_KEY, bytes, {
+    httpMetadata: { contentType: 'image/png', cacheControl: 'no-store' },
+  });
+  return {
+    exists: true,
+    sizeBytes: bytes.byteLength,
+    uploadedAtUtc: new Date().toISOString(),
+  };
+}
+
+export async function validateAndPutTemplateAsset(
+  bucket: R2Bucket | undefined,
+  bytes: Uint8Array
+): Promise<ContractAssetMeta> {
+  if (!bucket) {
+    throw new AppError(
+      'STORAGE_NOT_CONFIGURED',
+      'Cloud storage bucket is not configured on the server.',
+      503
+    );
+  }
+  if (bytes.byteLength === 0) {
+    throw new AppError('VALIDATION_ERROR', 'Template file cannot be empty.', 400);
+  }
+  if (bytes.byteLength > MAX_TEMPLATE_BYTES) {
+    throw new AppError(
+      'PAYLOAD_TOO_LARGE',
+      'Template DOCX exceeds maximum size of 5 MB.',
+      413
+    );
+  }
+  if (!hasZipMagicBytes(bytes)) {
+    throw new AppError(
+      'INVALID_FILE_FORMAT',
+      'Uploaded template must be a valid .docx (ZIP) archive.',
+      400
+    );
+  }
+
+  let hasDocumentXml = false;
+  try {
+    const entries = await unzipBuffer(bytes);
+    hasDocumentXml = entries.some((entry) => entry.path === 'word/document.xml');
+  } catch {
+    throw new AppError(
+      'INVALID_FILE_FORMAT',
+      'Uploaded template archive could not be parsed as a valid .docx file.',
+      400
+    );
+  }
+
+  if (!hasDocumentXml) {
+    throw new AppError(
+      'INVALID_FILE_FORMAT',
+      'Uploaded .docx archive is missing word/document.xml.',
+      400
+    );
+  }
+
+  await bucket.put(TEMPLATE_ASSET_KEY, bytes, {
+    httpMetadata: { contentType: DOCX_MIME_TYPE },
+  });
+  return {
+    exists: true,
+    sizeBytes: bytes.byteLength,
+    uploadedAtUtc: new Date().toISOString(),
+  };
+}
+

@@ -13,22 +13,26 @@ import { formatDuration, pairShifts, truncateToMinute } from '../status';
 // 1. Shift Pairing & Aggregation
 // ==========================================
 
+const WARSAW_DATE_FORMATTER = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Europe/Warsaw',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+const WARSAW_TIME_FORMATTER = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Europe/Warsaw',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
 export function formatWarsawDate(date: Date): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Europe/Warsaw',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(date);
+  return WARSAW_DATE_FORMATTER.format(date);
 }
 
 export function formatWarsawTime(date: Date): string {
-  return new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Europe/Warsaw',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(date);
+  return WARSAW_TIME_FORMATTER.format(date);
 }
 
 export function sanitizeFormulaCell(text?: string | null): string {
@@ -101,7 +105,14 @@ export function computeReportStats(shifts: ShiftSummaryItem[]): ReportStats {
   const uniqueDays = new Set(shifts.map((s) => s.date)).size;
   const totalMinutes = shifts.reduce((acc, s) => acc + s.durationMinutes, 0);
   const totalHours = Math.round((totalMinutes / 60) * 100) / 100;
-  const avgMinutes = Math.round(totalMinutes / shifts.length);
+  const nonGhostShifts = shifts.filter((s) => s.durationMinutes >= 5);
+  const avgMinutes =
+    nonGhostShifts.length > 0
+      ? Math.round(
+          nonGhostShifts.reduce((acc, s) => acc + s.durationMinutes, 0) /
+            nonGhostShifts.length
+        )
+      : 0;
   const longestMinutes = Math.max(...shifts.map((s) => s.durationMinutes));
 
   return {

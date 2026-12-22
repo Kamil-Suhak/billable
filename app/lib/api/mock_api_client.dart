@@ -23,6 +23,23 @@ class MockApiClient extends ApiClient {
   DateTime? _activeSince;
   DateTime? _targetClockOutUtc;
   Map<String, dynamic>? _latestReport;
+  final Map<String, SavedMonthlyPlan> _savedPlans = {};
+  ContractProfile? _contractProfile;
+  Uint8List? _signatureBytes;
+  Uint8List? _templateBytes;
+
+  // Minimal valid 1x1 transparent PNG bytes for Demo asset preview.
+  static final Uint8List _demoPngBytes = Uint8List.fromList([
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+    0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+    0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+    0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41,
+    0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+    0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+    0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+    0x42, 0x60, 0x82,
+  ]);
 
   MockApiClient({DateTime Function()? clock})
       : _now = clock ?? DateTime.now,
@@ -43,8 +60,44 @@ class MockApiClient extends ApiClient {
     _activeSince = null;
     _targetClockOutUtc = null;
     _latestReport = null;
+    _savedPlans.clear();
+    _signatureBytes = Uint8List.fromList(_demoPngBytes);
+    _templateBytes = Uint8List.fromList(utf8.encode('Demo .docx template'));
 
-    _seedCurrentMonthShifts(_now().toUtc());
+    final nowUtc = _now().toUtc();
+    final nextMonthDate = DateTime.utc(nowUtc.year, nowUtc.month + 1, 1);
+    final currMonthStart =
+        '${nowUtc.year.toString().padLeft(4, '0')}-${nowUtc.month.toString().padLeft(2, '0')}-01';
+    final nextMonthStart =
+        '${nextMonthDate.year.toString().padLeft(4, '0')}-${nextMonthDate.month.toString().padLeft(2, '0')}-01';
+    _contractProfile = ContractProfile(
+      contractorName: 'Demo Contractor',
+      contractDate: '01.10.2026',
+      hourlyRatePln: 50,
+      monthlyHours: _defaultMonthlyGoalHours,
+      grossAmountPln: _defaultMonthlyGoalHours * 50,
+      issuePlace: 'Wrocław',
+      regimes: [
+        ContractRegime(
+          id: 'demo-regime-current',
+          effectiveFrom: currMonthStart,
+          monthlyHours: _defaultMonthlyGoalHours,
+          hourlyRatePln: 50,
+          grossAmountPln: _defaultMonthlyGoalHours * 50,
+          label: 'Demo 80h',
+        ),
+        ContractRegime(
+          id: 'demo-regime-next',
+          effectiveFrom: nextMonthStart,
+          monthlyHours: 120,
+          hourlyRatePln: 50,
+          grossAmountPln: 6000,
+          label: 'Upcoming 120h',
+        ),
+      ],
+    );
+
+    _seedCurrentMonthShifts(nowUtc);
   }
 
   void _seedCurrentMonthShifts(DateTime nowUtc) {
@@ -383,15 +436,477 @@ class MockApiClient extends ApiClient {
 
   @override
   Future<Map<String, dynamic>> getContractProfile() async {
+    final profile = _contractProfile!;
     return {
-      'contractorName': 'Demo Contractor',
+      'contractorName': profile.contractorName,
       'companyName': 'Sandbox Corp (Demo)',
       'contractNumber': 'DEMO-2026-01',
-      'monthlyGoalHours': _defaultMonthlyGoalHours,
-      'hourlyRate': 120,
+      'contractDate': profile.contractDate,
+      'issuePlace': profile.issuePlace,
+      'monthlyHours': profile.monthlyHours,
+      'monthlyGoalHours': profile.monthlyHours,
+      'hourlyRatePln': profile.hourlyRatePln,
+      'hourlyRate': profile.hourlyRatePln,
+      'grossAmountPln': profile.grossAmountPln,
       'currency': 'PLN',
       'isDemo': true,
+      'regimes': profile.regimes.map((r) => r.toJson()).toList(),
+      'assets': {
+        'signature': {
+          'exists': _signatureBytes != null,
+          if (_signatureBytes != null) 'sizeBytes': _signatureBytes!.length,
+          'uploadedAtUtc': _now().toUtc().toIso8601String(),
+        },
+        'template': {
+          'exists': _templateBytes != null,
+          if (_templateBytes != null) 'sizeBytes': _templateBytes!.length,
+          'uploadedAtUtc': _now().toUtc().toIso8601String(),
+        },
+      },
     };
+  }
+
+  @override
+  Future<ContractProfile> updateContractProfile(ContractProfile profile) async {
+    _contractProfile = profile;
+    _version += 1;
+    return ContractProfile.fromJson(await getContractProfile());
+  }
+
+  @override
+  Future<Uint8List?> getSignatureAsset() async =>
+      _signatureBytes != null ? Uint8List.fromList(_signatureBytes!) : null;
+
+  @override
+  Future<ContractAssetMeta> uploadSignatureAsset(Uint8List pngBytes) async {
+    _signatureBytes = Uint8List.fromList(pngBytes);
+    _version += 1;
+    return ContractAssetMeta(
+      exists: true,
+      sizeBytes: _signatureBytes!.length,
+      uploadedAtUtc: _now().toUtc(),
+    );
+  }
+
+  @override
+  Future<Uint8List?> getTemplateAsset() async =>
+      _templateBytes != null ? Uint8List.fromList(_templateBytes!) : null;
+
+  @override
+  Future<ContractAssetMeta> uploadTemplateAsset(Uint8List docxBytes) async {
+    _templateBytes = Uint8List.fromList(docxBytes);
+    _version += 1;
+    return ContractAssetMeta(
+      exists: true,
+      sizeBytes: _templateBytes!.length,
+      uploadedAtUtc: _now().toUtc(),
+    );
+  }
+
+  @override
+  Future<SwitchLocationResult> switchLocation({
+    required String requestId,
+    required String newLocation,
+    int commuteMinutes = 0,
+    String source = 'flutter_app',
+  }) async {
+    if (!_isClockedIn || _activeSince == null) {
+      throw const ApiException(
+        code: 'NOT_CLOCKED_IN',
+        message: 'Cannot switch location while clocked out.',
+        statusCode: 409,
+      );
+    }
+    final normalizedNew = newLocation == 'in-office' ? 'in-office' : 'remote';
+    final previousLocation = _activeLocation ?? 'remote';
+    if (previousLocation == normalizedNew) {
+      throw ApiException(
+        code: 'LOCATION_UNCHANGED',
+        message: 'Already clocked in as $normalizedNew.',
+        statusCode: 409,
+      );
+    }
+
+    final nowUtc = truncateToMinute(_now().toUtc());
+    final clockOutAtUtc = nowUtc.isBefore(_activeSince!) ? _activeSince! : nowUtc;
+    final newClockInAtUtc = clockOutAtUtc.add(Duration(minutes: commuteMinutes));
+
+    DateTime? nextTarget;
+    if (_targetClockOutUtc != null) {
+      final remMs = _targetClockOutUtc!.difference(clockOutAtUtc).inMilliseconds;
+      nextTarget = newClockInAtUtc.add(Duration(milliseconds: remMs < 60000 ? 60000 : remMs));
+    }
+
+    _events.add(TrackingEvent(
+      id: _nextEventId(),
+      requestId: '$requestId:out',
+      userId: _demoUserId,
+      deviceId: 'demo-device',
+      eventType: 'clock_out',
+      source: source,
+      occurredAtUtc: clockOutAtUtc,
+      createdAtUtc: nowUtc,
+      reason: 'Location switch',
+      location: previousLocation,
+    ));
+    _events.add(TrackingEvent(
+      id: _nextEventId(),
+      requestId: '$requestId:in',
+      userId: _demoUserId,
+      deviceId: 'demo-device',
+      eventType: 'clock_in',
+      source: source,
+      occurredAtUtc: newClockInAtUtc,
+      createdAtUtc: nowUtc.add(const Duration(milliseconds: 1)),
+      reason: 'Location switch',
+      location: normalizedNew,
+    ));
+
+    _activeLocation = normalizedNew;
+    _activeSince = newClockInAtUtc;
+    _targetClockOutUtc = nextTarget;
+    _version += 1;
+
+    return SwitchLocationResult(
+      previousLocation: previousLocation,
+      newLocation: normalizedNew,
+      commuteMinutes: commuteMinutes,
+      clockOutAtUtc: clockOutAtUtc,
+      newClockInAtUtc: newClockInAtUtc,
+      status: _buildStatus(changed: true),
+    );
+  }
+
+  ContractRegime _resolveDemoRegime(String monthKey) {
+    final profile = _contractProfile!;
+    final dateKey = '$monthKey-01';
+    final sorted = List<ContractRegime>.from(profile.regimes)
+      ..sort((a, b) => a.effectiveFrom.compareTo(b.effectiveFrom));
+    ContractRegime? match;
+    for (final r in sorted) {
+      if (r.effectiveFrom.compareTo(dateKey) <= 0) {
+        match = r;
+      } else {
+        break;
+      }
+    }
+    return match ??
+        ContractRegime(
+          id: 'demo-default',
+          effectiveFrom: '2026-01-01',
+          monthlyHours: _defaultMonthlyGoalHours,
+          hourlyRatePln: 50,
+          grossAmountPln: _defaultMonthlyGoalHours * 50,
+        );
+  }
+
+  static String _fmtYmd(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  @override
+  Future<ForecastResponse> forecastMonth({
+    required String month,
+    ForecastStrategy strategy = ForecastStrategy.habit,
+    int roundingMinutes = 60,
+    List<String> excludedDates = const [],
+    Map<String, int> pinnedShifts = const {},
+  }) async {
+    final nowUtc = _now().toUtc();
+    final todayStr = _fmtYmd(nowUtc);
+    final currentMonth = todayStr.substring(0, 7);
+    final regime = _resolveDemoRegime(month);
+    final goalMinutes = (regime.monthlyHours * 60).round();
+
+    final parts = month.split('-');
+    final year = int.parse(parts[0]);
+    final monthNum = int.parse(parts[1]);
+    final daysInMonth = DateTime.utc(year, monthNum + 1, 0).day;
+
+    // Recorded completed shifts inside target month
+    var recordedMinutes = 0;
+    final recordedDates = <String>{};
+    DateTime? pendingIn;
+    for (final e in _events) {
+      if (e.eventType == 'clock_in') {
+        pendingIn = e.occurredAtUtc;
+      } else if (e.eventType == 'clock_out' && pendingIn != null) {
+        final dStr = _fmtYmd(pendingIn);
+        final mins = e.occurredAtUtc.difference(pendingIn).inMinutes;
+        if (dStr.startsWith(month) && mins >= 5) {
+          recordedMinutes += mins;
+          recordedDates.add(dStr);
+        }
+        pendingIn = null;
+      }
+    }
+
+    final hasCompletedToday = month == currentMonth && recordedDates.contains(todayStr);
+    final hasActiveShift = _isClockedIn && _activeSince != null && _fmtYmd(_activeSince!) == todayStr;
+    var activeProjected = 0;
+    if (_isClockedIn && _activeSince != null && _fmtYmd(_activeSince!).startsWith(month)) {
+      recordedDates.add(_fmtYmd(_activeSince!));
+      final elapsed = nowUtc.difference(_activeSince!).inMinutes;
+      final targetDur = _targetClockOutUtc?.difference(_activeSince!).inMinutes ?? 0;
+      activeProjected = (targetDur > elapsed ? targetDur : elapsed).clamp(0, 1440);
+    }
+
+    final startDay = month.compareTo(currentMonth) > 0
+        ? DateTime.utc(year, monthNum, 1)
+        : (month.compareTo(currentMonth) < 0
+            ? DateTime.utc(year, monthNum + 1, 1)
+            : (hasCompletedToday || hasActiveShift
+                ? DateTime.utc(nowUtc.year, nowUtc.month, nowUtc.day + 1)
+                : DateTime.utc(nowUtc.year, nowUtc.month, nowUtc.day)));
+
+    final excludedSet = excludedDates.toSet();
+    final remainingDates = <DateTime>[];
+    for (var d = startDay; d.month == monthNum && d.year == year; d = d.add(const Duration(days: 1))) {
+      remainingDates.add(d);
+    }
+
+    final effectivePinned = <String, int>{};
+    for (final entry in pinnedShifts.entries) {
+      if (entry.key.startsWith(month) &&
+          entry.value > 0 &&
+          entry.key.compareTo(_fmtYmd(startDay)) >= 0) {
+        effectivePinned[entry.key] = entry.value;
+      }
+    }
+
+    final pinnedMinutes = effectivePinned.values.fold<int>(0, (a, b) => a + b);
+    final rem = (goalMinutes - recordedMinutes - activeProjected - pinnedMinutes).clamp(0, 100000);
+    final maxNewDays = (23 - recordedDates.length - effectivePinned.length).clamp(0, 23);
+
+    final eligible = remainingDates.where((d) {
+      final k = _fmtYmd(d);
+      return !excludedSet.contains(k) && !effectivePinned.containsKey(k);
+    }).toList();
+
+    final ranked = List<DateTime>.from(eligible);
+    if (strategy == ForecastStrategy.habit) {
+      ranked.sort((a, b) {
+        int score(DateTime dt) => switch (dt.weekday) {
+              DateTime.wednesday => 95,
+              DateTime.monday => 85,
+              DateTime.thursday => 78,
+              DateTime.friday => 62,
+              DateTime.sunday => 55,
+              DateTime.tuesday => 45,
+              _ => 30,
+            };
+        final cmp = score(b).compareTo(score(a));
+        return cmp != 0 ? cmp : a.compareTo(b);
+      });
+    } else if (strategy == ForecastStrategy.compact) {
+      // Compact keeps chronological weekdays first
+      ranked.sort((a, b) => a.compareTo(b));
+    }
+
+    final step = roundingMinutes == 30 ? 30 : 60;
+    final maxShift = strategy == ForecastStrategy.compact ? 540 : 480;
+    final targetDays = rem == 0
+        ? 0
+        : (rem / maxShift).ceil().clamp(1, ranked.length < maxNewDays ? ranked.length : maxNewDays);
+    final assigned = <String, int>{};
+    var pool = rem;
+    for (var i = 0; i < targetDays && pool > 0; i++) {
+      final key = _fmtYmd(ranked[i]);
+      final daysLeft = targetDays - i;
+      var alloc = ((pool / daysLeft) / step).round() * step;
+      if (daysLeft == 1) alloc = pool;
+      alloc = alloc.clamp(60, maxShift);
+      if (alloc > pool) alloc = pool;
+      assigned[key] = alloc;
+      pool -= alloc;
+    }
+
+    final days = remainingDates.map((d) {
+      final key = _fmtYmd(d);
+      final wd0 = (d.weekday + 6) % 7;
+      final isOffice = d.weekday == DateTime.wednesday || d.weekday == DateTime.thursday;
+      if (effectivePinned.containsKey(key)) {
+        return ForecastDay(
+          date: key,
+          weekday: wd0,
+          state: PlannerDayState.pinned,
+          minutes: effectivePinned[key]!,
+          suggestedLocation: isOffice ? 'in-office' : 'remote',
+          locationConfidence: isOffice ? 0.85 : 0.8,
+          usualHours: 6.0,
+          isHoliday: false,
+        );
+      }
+      if (excludedSet.contains(key)) {
+        return ForecastDay(
+          date: key,
+          weekday: wd0,
+          state: PlannerDayState.excluded,
+          minutes: 0,
+          suggestedLocation: isOffice ? 'in-office' : 'remote',
+          locationConfidence: isOffice ? 0.85 : 0.8,
+          usualHours: 6.0,
+          isHoliday: false,
+        );
+      }
+      return ForecastDay(
+        date: key,
+        weekday: wd0,
+        state: PlannerDayState.auto,
+        minutes: assigned[key] ?? 0,
+        suggestedLocation: isOffice ? 'in-office' : 'remote',
+        locationConfidence: isOffice ? 0.85 : 0.8,
+        usualHours: 6.0,
+        isHoliday: false,
+      );
+    }).toList();
+
+    final plannedMinutes = days.fold<int>(
+      0,
+      (sum, d) => sum + (d.state == PlannerDayState.excluded ? 0 : d.minutes),
+    );
+    final plannedNewDays = days
+        .where((d) => d.state != PlannerDayState.excluded && d.minutes > 0)
+        .length;
+    final lastPlanned = days
+        .where((d) => d.state != PlannerDayState.excluded && d.minutes > 0)
+        .map((d) => d.date)
+        .fold<String?>(null, (prev, curr) => curr);
+
+    return ForecastResponse(
+      month: month,
+      regime: regime,
+      summary: ForecastSummary(
+        goalMinutes: goalMinutes,
+        recordedMinutes: recordedMinutes,
+        activeShiftProjectedMinutes: activeProjected,
+        plannedMinutes: plannedMinutes,
+        totalMinutes: recordedMinutes + activeProjected + plannedMinutes,
+        recordedUniqueDays: recordedDates.length,
+        plannedNewDays: plannedNewDays,
+        maxZalacznikDays: 23,
+        isFeasible: pool == 0 && recordedMinutes + activeProjected + plannedMinutes == goalMinutes,
+        goalHitProbability: pool == 0 ? 0.86 : 0.42,
+        projectedFinishDate: lastPlanned ?? _fmtYmd(DateTime.utc(year, monthNum, daysInMonth)),
+        unconstrainedP50Hours: (recordedMinutes + plannedMinutes) / 60.0,
+      ),
+      todayContext: ForecastTodayContext(
+        date: todayStr,
+        hasCompletedShift: hasCompletedToday,
+        hasActiveShift: hasActiveShift,
+        plannerStartsFrom: _fmtYmd(startDay),
+      ),
+      days: days,
+      habitProfile: List.generate(
+        7,
+        (wd) => HabitProfileEntry(
+          weekday: wd,
+          workProb: wd == 2 ? 0.92 : (wd == 0 ? 0.85 : 0.55),
+          usualHours: wd == 2 ? 7.5 : 6.0,
+          flexStd: 1.8,
+          officeProb: wd == 2 ? 0.88 : (wd == 3 ? 0.52 : 0.10),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Future<SavedMonthlyPlan?> getMonthlyPlan(String month) async =>
+      _savedPlans[month];
+
+  @override
+  Future<ForecastResponse> saveMonthlyPlan({
+    required String month,
+    required ForecastStrategy strategy,
+    required int roundingMinutes,
+    required List<String> excludedDates,
+    required Map<String, int> pinnedShifts,
+    List<Map<String, dynamic>> baselinePlan = const [],
+    String? submittedAtUtc,
+  }) async {
+    final forecast = await forecastMonth(
+      month: month,
+      strategy: strategy,
+      roundingMinutes: roundingMinutes,
+      excludedDates: excludedDates,
+      pinnedShifts: pinnedShifts,
+    );
+    _savedPlans[month] = SavedMonthlyPlan(
+      month: month,
+      strategy: strategy,
+      roundingMinutes: roundingMinutes,
+      excludedDates: List<String>.from(excludedDates),
+      pinnedShifts: Map<String, int>.from(pinnedShifts),
+      baselinePlan: baselinePlan.isNotEmpty
+          ? baselinePlan
+          : forecast.toPlannedShiftPayload(),
+      updatedAtUtc: _now().toUtc(),
+    );
+    _version += 1;
+    return forecast;
+  }
+
+  @override
+  Future<({ForecastWidgetSnapshot? snapshot, String? etag, bool notModified})>
+      getWidgetForecast({String? ifNoneMatch}) async {
+    final nowUtc = _now().toUtc();
+    final todayStr = _fmtYmd(nowUtc);
+    final month = todayStr.substring(0, 7);
+    final saved = _savedPlans[month];
+    final etag = 'W/"demo-widget-$_version-${saved?.updatedAtUtc?.toIso8601String() ?? 'none'}-$todayStr"';
+    if (ifNoneMatch != null && ifNoneMatch == etag) {
+      return (snapshot: null, etag: etag, notModified: true);
+    }
+    final forecast = await forecastMonth(
+      month: month,
+      strategy: saved?.strategy ?? ForecastStrategy.habit,
+      roundingMinutes: saved?.roundingMinutes ?? 60,
+      excludedDates: saved?.excludedDates ?? const [],
+      pinnedShifts: saved?.pinnedShifts ?? const {},
+    );
+    final nextDay = forecast.days
+        .where((d) => d.state != PlannerDayState.excluded && d.minutes > 0)
+        .firstOrNull;
+    const dows = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    final upcoming = List.generate(6, (i) {
+      final dt = DateTime.utc(nowUtc.year, nowUtc.month, nowUtc.day + i);
+      final k = _fmtYmd(dt);
+      final planDay = forecast.days.where((d) => d.date == k).firstOrNull;
+      return WidgetUpcomingDay(
+        date: k,
+        dow: dows[dt.weekday - 1],
+        minutes: planDay?.minutes ?? 0,
+        location: (planDay != null && planDay.minutes > 0)
+            ? planDay.suggestedLocation
+            : null,
+        status: (planDay != null && planDay.minutes > 0) ? 'planned' : 'off',
+      );
+    });
+    return (
+      snapshot: ForecastWidgetSnapshot(
+        month: month,
+        state: _isClockedIn ? WorkState.clockedIn : WorkState.clockedOut,
+        recordedMinutes: forecast.summary.recordedMinutes,
+        goalMinutes: forecast.summary.goalMinutes,
+        recordedUniqueDays: forecast.summary.recordedUniqueDays,
+        maxZalacznikDays: 23,
+        goalHitProbability: forecast.summary.goalHitProbability,
+        projectedFinishDate: forecast.summary.projectedFinishDate,
+        planDriftMinutes: 0,
+        nextShift: nextDay != null
+            ? {
+                'date': nextDay.date,
+                'label': nextDay.date,
+                'minutes': nextDay.minutes,
+                'location': nextDay.suggestedLocation,
+                'state': nextDay.state.toApiString(),
+              }
+            : null,
+        upcomingWeek: upcoming,
+        generatedAtUtc: nowUtc,
+      ),
+      etag: etag,
+      notModified: false,
+    );
   }
 
   @override

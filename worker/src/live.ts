@@ -5,8 +5,9 @@ import type {
   PaceStatus,
   WorkState,
 } from './types';
-import { getStatusSnapshot } from './status';
+import { getStatusSnapshot, getWarsawDateComponents } from './status';
 import { getContractProfile } from './reports/report_service';
+import { resolveRegimeForDate } from './reports/contract_types';
 import { materializeAutoClockOutIfDue } from './clock';
 
 export const DEFAULT_MONTHLY_GOAL_HOURS = 80;
@@ -202,7 +203,10 @@ export async function getLiveStatus(
   ]);
 
   const { status, version } = snapshot;
-  const profileHours = contractProfile?.monthlyHours;
+  const currentMonth = getWarsawDateComponents(now).monthString;
+  const profileHours = contractProfile
+    ? resolveRegimeForDate(contractProfile, currentMonth).monthlyHours
+    : undefined;
   const monthlyGoalHours =
     typeof profileHours === 'number' && Number.isFinite(profileHours) && profileHours > 0
       ? profileHours
