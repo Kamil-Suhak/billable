@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -6,8 +5,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:billable/config/app_config.dart';
-import 'package:billable/features/settings/settings_dialog.dart';
+import 'package:billable/features/settings/settings_screen.dart';
 import 'package:billable/features/settings/version_check_provider.dart';
+import 'package:billable/services/platform/platform_services.dart';
+import 'package:billable/services/platform/widget_sync_service.dart';
+import 'package:billable/theme/cobalt_theme.dart';
+import 'package:billable/theme/cobalt_tokens.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -136,7 +139,7 @@ void main() {
     });
   });
 
-  group('SettingsDialog Android Version Badge Widget Test', () {
+  group('SettingsScreen Version Footer Widget Test', () {
     setUp(() {
       FlutterSecureStorage.setMockInitialValues({
         AppConfig.environmentKey: 'production',
@@ -144,130 +147,96 @@ void main() {
       });
     });
 
-    testWidgets('renders version badge on Android platform with colored version text',
+    testWidgets('renders update available status in amber without Cobalt Instrument suffix',
         (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.android;
-
-      try {
-        await tester.pumpWidget(
-          ProviderScope(
-            overrides: [
-              versionCheckProvider.overrideWith((ref) => const VersionInfo(
-                    currentVersion: '1.2.3',
-                    latestVersion: 'v1.2.4',
-                    hasUpdate: true,
-                  )),
-            ],
-            child: const MaterialApp(
-              home: Scaffold(
-                body: SettingsDialog(),
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            widgetSyncServiceProvider
+                .overrideWithValue(const NoOpWidgetSyncService()),
+            versionCheckProvider.overrideWith((ref) => const VersionInfo(
+                  currentVersion: '1.2.3',
+                  latestVersion: 'v1.2.4',
+                  hasUpdate: true,
+                )),
+          ],
+          child: MaterialApp(
+            theme: buildCobaltTheme(),
+            home: Scaffold(
+              body: SettingsScreen(
+                onBack: () {},
+                onOpenContracts: () {},
               ),
             ),
           ),
-        );
-        await tester.pumpAndSettle();
+        ),
+      );
+      await tester.pumpAndSettle();
 
-        final badgeFinder = find.byKey(const Key('android_version_badge'));
-        expect(badgeFinder, findsOneWidget);
-
-        // Verify rich text contents
-        final richTextFinder = find.descendant(
-          of: badgeFinder,
-          matching: find.byType(RichText),
-        );
-        expect(richTextFinder, findsOneWidget);
-
-        final richText = tester.widget<RichText>(richTextFinder);
-        final span = richText.text as TextSpan;
-        expect(span.toPlainText(), 'Latest version: v1.2.4 | Current version: v1.2.3');
-
-        // Check that the latest version text span has yellow color (Color(0xFFFBBF24))
-        TextSpan? latestSpan;
-        span.visitChildren((child) {
-          if (child is TextSpan && child.text == 'v1.2.4') {
-            latestSpan = child;
-            return false;
-          }
-          return true;
-        });
-        expect(latestSpan, isNotNull);
-        expect(latestSpan!.text, 'v1.2.4');
-        expect(latestSpan!.style?.color, const Color(0xFFFBBF24));
-      } finally {
-        debugDefaultTargetPlatformOverride = null;
-      }
+      expect(find.text('Billable v${AppConfig.appVersion}'), findsOneWidget);
+      expect(find.textContaining('Cobalt Instrument'), findsNothing);
+      final updateFinder = find.text('Update v1.2.4');
+      expect(updateFinder, findsOneWidget);
+      expect(tester.widget<Text>(updateFinder).style?.color, CobaltColors.officeSoft);
     });
 
-    testWidgets('renders green color when latest version matches current',
+    testWidgets('renders up-to-date status in emerald when latest version matches current',
         (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.android;
-
-      try {
-        await tester.pumpWidget(
-          ProviderScope(
-            overrides: [
-              versionCheckProvider.overrideWith((ref) => const VersionInfo(
-                    currentVersion: '1.2.3',
-                    latestVersion: 'v1.2.3',
-                    hasUpdate: false,
-                  )),
-            ],
-            child: const MaterialApp(
-              home: Scaffold(
-                body: SettingsDialog(),
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            widgetSyncServiceProvider
+                .overrideWithValue(const NoOpWidgetSyncService()),
+            versionCheckProvider.overrideWith((ref) => const VersionInfo(
+                  currentVersion: '1.2.3',
+                  latestVersion: 'v1.2.3',
+                  hasUpdate: false,
+                )),
+          ],
+          child: MaterialApp(
+            theme: buildCobaltTheme(),
+            home: Scaffold(
+              body: SettingsScreen(
+                onBack: () {},
+                onOpenContracts: () {},
               ),
             ),
           ),
-        );
-        await tester.pumpAndSettle();
+        ),
+      );
+      await tester.pumpAndSettle();
 
-        final badgeFinder = find.byKey(const Key('android_version_badge'));
-        expect(badgeFinder, findsOneWidget);
-
-        final richTextFinder = find.descendant(
-          of: badgeFinder,
-          matching: find.byType(RichText),
-        );
-        final richText = tester.widget<RichText>(richTextFinder);
-        final span = richText.text as TextSpan;
-        expect(span.toPlainText(), 'Latest version: v1.2.3 | Current version: v1.2.3');
-
-        TextSpan? latestSpan;
-        span.visitChildren((child) {
-          if (child is TextSpan && child.text == 'v1.2.3') {
-            latestSpan = child;
-            return false;
-          }
-          return true;
-        });
-        expect(latestSpan, isNotNull);
-        expect(latestSpan!.text, 'v1.2.3');
-        expect(latestSpan!.style?.color, const Color(0xFF10B981));
-      } finally {
-        debugDefaultTargetPlatformOverride = null;
-      }
+      final statusFinder = find.text('● Up to date');
+      expect(statusFinder, findsOneWidget);
+      expect(tester.widget<Text>(statusFinder).style?.color, CobaltColors.remoteSoft);
     });
 
-    testWidgets('does not render badge on iOS platform', (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-
-      try {
-        await tester.pumpWidget(
-          const ProviderScope(
-            child: MaterialApp(
-              home: Scaffold(
-                body: SettingsDialog(),
+    testWidgets('renders offline status gracefully on version check error',
+        (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            widgetSyncServiceProvider
+                .overrideWithValue(const NoOpWidgetSyncService()),
+            versionCheckProvider.overrideWith((ref) => const VersionInfo(
+                  currentVersion: '1.2.3',
+                  isError: true,
+                )),
+          ],
+          child: MaterialApp(
+            theme: buildCobaltTheme(),
+            home: Scaffold(
+              body: SettingsScreen(
+                onBack: () {},
+                onOpenContracts: () {},
               ),
             ),
           ),
-        );
-        await tester.pumpAndSettle();
+        ),
+      );
+      await tester.pumpAndSettle();
 
-        final badgeFinder = find.byKey(const Key('android_version_badge'));
-        expect(badgeFinder, findsNothing);
-      } finally {
-        debugDefaultTargetPlatformOverride = null;
-      }
+      expect(find.text('● Offline'), findsOneWidget);
     });
   });
 }

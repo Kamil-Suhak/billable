@@ -54,4 +54,16 @@ class TimeTrackingRepository {
     final requestId = _uuid.v4();
     return await _apiClient.undo(eventId: eventId, requestId: requestId);
   }
+
+  Future<SwitchLocationResult> switchLocation({
+    required String newLocation,
+    int commuteMinutes = 0,
+  }) async {
+    final requestId = _uuid.v4();
+    return await _apiClient.switchLocation(
+      requestId: requestId,
+      newLocation: newLocation,
+      commuteMinutes: commuteMinutes,
+    );
+  }
 }

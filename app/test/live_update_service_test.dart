@@ -1,19 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:live_updates/live_updates.dart';
 import 'package:billable/api/models.dart';
-import 'package:billable/config/app_config.dart';
 import 'package:billable/features/clock/clock_notifier.dart';
 import 'package:billable/features/clock/clock_screen.dart';
-import 'package:billable/features/settings/settings_dialog.dart';
 import 'package:billable/services/platform/live_update_service_android.dart';
 import 'package:billable/services/platform/platform_services.dart';
+import 'package:billable/theme/cobalt_theme.dart';
 
 class _FakeLiveUpdateService implements LiveUpdateService {
   final bool supported;
-  final LiveUpdatePromotionState promotionState;
   final List<WorkStatus> syncedStatuses = [];
   int endCount = 0;
   int openSettingsCount = 0;
@@ -22,15 +19,7 @@ class _FakeLiveUpdateService implements LiveUpdateService {
   void Function(String actionId)? onForegroundAction;
   void Function(String route)? onTap;
 
-  _FakeLiveUpdateService({
-    this.supported = true,
-    this.promotionState = const LiveUpdatePromotionState(
-      isSupported: true,
-      canPostPromoted: true,
-      isPromoted: true,
-      hasActiveUpdate: true,
-    ),
-  });
+  _FakeLiveUpdateService({this.supported = true});
 
   @override
   bool get isSupportedPlatform => supported;
@@ -55,10 +44,16 @@ class _FakeLiveUpdateService implements LiveUpdateService {
   }
 
   @override
-  Future<LiveUpdatePromotionState> getPromotionState() async => promotionState;
+  Future<LiveUpdatePromotionState> getPromotionState() async =>
+      const LiveUpdatePromotionState(
+        isSupported: true,
+        canPostPromoted: true,
+        isPromoted: true,
+        hasActiveUpdate: true,
+      );
 
   @override
-  Future<bool> isPromoted() async => promotionState.effectivePromoted;
+  Future<bool> isPromoted() async => true;
 
   @override
   Future<bool> openSettings() async {
@@ -231,130 +226,6 @@ void main() {
     });
   });
 
-  group('SettingsDialog Live Updates Row Tests', () {
-    setUp(() {
-      FlutterSecureStorage.setMockInitialValues({
-        AppConfig.environmentKey: 'production',
-        AppConfig.prodDeviceTokenKey: 'prod-token-1234',
-      });
-    });
-
-    testWidgets('shows Live Updates section and triggers Notification Settings + Preview Floating Card',
-        (tester) async {
-      final fakeLiveUpdates = _FakeLiveUpdateService(
-        supported: true,
-        promotionState: const LiveUpdatePromotionState(
-          isSupported: true,
-          canPostPromoted: true,
-          isPromoted: true,
-          hasActiveUpdate: true,
-        ),
-      );
-      final activeStatus = WorkStatus(
-        state: WorkState.clockedIn,
-        activeLocation: 'remote',
-        activeSince: DateTime.utc(2026, 12, 18, 9, 0),
-        targetClockOutUtc: DateTime.utc(2026, 12, 18, 17, 0),
-        serverTime: DateTime.utc(2026, 12, 18, 12, 0),
-        todaySeconds: 10800,
-        monthSeconds: 36000,
-      );
-
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            liveUpdateServiceProvider.overrideWithValue(fakeLiveUpdates),
-            widgetSyncServiceProvider
-                .overrideWithValue(const NoOpWidgetSyncService()),
-            currentStatusProvider.overrideWith(
-              () => _FixedStatusNotifier(activeStatus),
-            ),
-          ],
-          child: MaterialApp(
-            home: Scaffold(
-              body: Consumer(
-                builder: (context, ref, _) {
-                  ref.watch(currentStatusProvider);
-                  return const SettingsDialog();
-                },
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      expect(find.byKey(const Key('live_updates_settings_section')), findsOneWidget);
-      expect(find.text('Live Updates'), findsOneWidget);
-      expect(find.text('Promoted'), findsNothing);
-      expect(find.text('Not promoted'), findsNothing);
-
-      await tester.ensureVisible(
-        find.byKey(const Key('live_updates_open_settings_button')),
-      );
-      await tester.tap(find.byKey(const Key('live_updates_open_settings_button')));
-      await tester.pump();
-      expect(fakeLiveUpdates.openSettingsCount, 1);
-
-      await tester.ensureVisible(
-        find.byKey(const Key('live_updates_preview_card_button')),
-      );
-      await tester.tap(find.byKey(const Key('live_updates_preview_card_button')));
-      await tester.pump();
-      expect(fakeLiveUpdates.openFloatingCardCount, 1);
-      expect(fakeLiveUpdates.lastFloatingCardStatus?.isClockedIn, isTrue);
-    });
-
-    testWidgets('disables Preview Floating Card when device token is empty', (tester) async {
-      FlutterSecureStorage.setMockInitialValues({
-        AppConfig.environmentKey: 'production',
-      });
-      final fakeLiveUpdates = _FakeLiveUpdateService(supported: true);
-
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            liveUpdateServiceProvider.overrideWithValue(fakeLiveUpdates),
-            widgetSyncServiceProvider
-                .overrideWithValue(const NoOpWidgetSyncService()),
-          ],
-          child: const MaterialApp(
-            home: Scaffold(body: SettingsDialog()),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      final previewFinder = find.byKey(const Key('live_updates_preview_card_button'));
-      expect(previewFinder, findsOneWidget);
-      final buttonBefore = tester.widget<TextButton>(previewFinder);
-      expect(buttonBefore.onPressed, isNull);
-
-      await tester.enterText(find.byType(TextFormField), 'valid-token-abc');
-      await tester.pump();
-
-      final buttonAfter = tester.widget<TextButton>(previewFinder);
-      expect(buttonAfter.onPressed, isNotNull);
-    });
-
-    testWidgets('hides Live Updates section when unsupported (e.g. Web)', (tester) async {
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            liveUpdateServiceProvider
-                .overrideWithValue(const NoOpLiveUpdateService()),
-          ],
-          child: const MaterialApp(
-            home: Scaffold(body: SettingsDialog()),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      expect(find.byKey(const Key('live_updates_settings_section')), findsNothing);
-    });
-  });
-
   group('ClockScreen LiveUpdateService Sync Tests', () {
     testWidgets('syncs active shift status and handles foreground Details tap', (tester) async {
       final fakeLiveUpdates = _FakeLiveUpdateService(supported: true);
@@ -378,8 +249,9 @@ void main() {
               () => _FixedStatusNotifier(activeStatus),
             ),
           ],
-          child: const MaterialApp(
-            home: ClockScreen(enableAnimations: false),
+          child: MaterialApp(
+            theme: buildCobaltTheme(),
+            home: const Scaffold(body: ClockScreen()),
           ),
         ),
       );
@@ -424,8 +296,9 @@ void main() {
             liveUpdateServiceProvider.overrideWithValue(fakeLiveUpdates),
             currentStatusProvider.overrideWith(() => notifier),
           ],
-          child: const MaterialApp(
-            home: ClockScreen(enableAnimations: false),
+          child: MaterialApp(
+            theme: buildCobaltTheme(),
+            home: const Scaffold(body: ClockScreen()),
           ),
         ),
       );

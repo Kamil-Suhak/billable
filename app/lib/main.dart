@@ -1,12 +1,23 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'features/clock/clock_notifier.dart';
-import 'features/clock/clock_screen.dart';
 import 'features/history/shift_notes_storage.dart';
+import 'features/shell/app_shell.dart';
 import 'services/platform/platform_services.dart';
+import 'theme/cobalt_theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  SystemChrome.setSystemUIOverlayStyle(
+    const SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      systemNavigationBarColor: Colors.transparent,
+      statusBarIconBrightness: Brightness.light,
+      systemNavigationBarIconBrightness: Brightness.light,
+    ),
+  );
   await registerLiveUpdateBackgroundHandler();
   runApp(
     const ProviderScope(
@@ -22,7 +33,8 @@ class BillableApp extends ConsumerStatefulWidget {
   ConsumerState<BillableApp> createState() => _BillableAppState();
 }
 
-class _BillableAppState extends ConsumerState<BillableApp> with WidgetsBindingObserver {
+class _BillableAppState extends ConsumerState<BillableApp>
+    with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
@@ -39,34 +51,20 @@ class _BillableAppState extends ConsumerState<BillableApp> with WidgetsBindingOb
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      // Re-fetch authoritative status upon returning to foreground
       ref.read(currentStatusProvider.notifier).refreshStatus();
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = buildCobaltTheme();
     return MaterialApp(
       title: 'Billable',
       debugShowCheckedModeBanner: false,
       themeMode: ThemeMode.dark,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF10B981),
-          brightness: Brightness.light,
-        ),
-      ),
-      darkTheme: ThemeData(
-        useMaterial3: true,
-        scaffoldBackgroundColor: const Color(0xFF0F172A),
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF10B981),
-          brightness: Brightness.dark,
-          surface: const Color(0xFF1E293B),
-        ),
-      ),
-      home: const ClockScreen(),
+      theme: theme,
+      darkTheme: theme,
+      home: const AppShell(),
     );
   }
 }

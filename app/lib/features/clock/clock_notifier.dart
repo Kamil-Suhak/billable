@@ -136,6 +136,21 @@ class CurrentStatusNotifier extends AsyncNotifier<WorkStatus> {
   Future<void> undo(String eventId) => _runStatusTransition(
         (repo) async => (await repo.undo(eventId)).status,
       );
+
+  Future<SwitchLocationResult> switchLocation({
+    required String newLocation,
+    int commuteMinutes = 0,
+  }) async {
+    final repository = ref.read(timeTrackingRepositoryProvider);
+    final result = await repository.switchLocation(
+      newLocation: newLocation,
+      commuteMinutes: commuteMinutes,
+    );
+    state = AsyncData(result.status);
+    ref.invalidate(shiftsProvider);
+    _syncWidget(result.status);
+    return result;
+  }
 }
 
 final currentStatusProvider =

@@ -3,10 +3,11 @@ import 'package:billable/api/mock_api_client.dart';
 import 'package:billable/api/models.dart';
 import 'package:billable/config/app_config.dart';
 import 'package:billable/features/clock/clock_notifier.dart';
-import 'package:billable/features/clock/clock_screen.dart';
 import 'package:billable/features/settings/settings_notifier.dart';
+import 'package:billable/features/shell/app_shell.dart';
 import 'package:billable/services/platform/platform_services.dart';
 import 'package:billable/services/platform/widget_sync_service.dart';
+import 'package:billable/theme/cobalt_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -198,7 +199,7 @@ void main() {
       expect(demoClient, isA<MockApiClient>());
     });
 
-    testWidgets('renders live dashboard with DEMO badge when environment is demo', (tester) async {
+    testWidgets('renders Cobalt AppShell with DEMO badge and no BILLABLE wordmark in demo mode', (tester) async {
       final widgetSync = _RecordingWidgetSyncService();
       FlutterSecureStorage.setMockInitialValues({
         AppConfig.environmentKey: 'demo',
@@ -209,15 +210,16 @@ void main() {
           overrides: [
             widgetSyncServiceProvider.overrideWithValue(widgetSync),
           ],
-          child: const MaterialApp(
-            home: ClockScreen(enableAnimations: false),
+          child: MaterialApp(
+            theme: buildCobaltTheme(),
+            home: const AppShell(),
           ),
         ),
       );
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const Key('env_badge_demo')), findsOneWidget);
       expect(find.text('DEMO'), findsOneWidget);
+      expect(find.text('BILLABLE'), findsNothing);
     });
   });
 }

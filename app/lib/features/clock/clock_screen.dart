@@ -1,41 +1,36 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
 import '../../api/models.dart';
-import '../history/recent_shifts_sheet.dart';
-import '../history/shifts_notifier.dart';
-import '../reports/reports_screen.dart';
-import '../settings/settings_dialog.dart';
-import '../settings/settings_notifier.dart';
+import '../../core/formatters.dart';
 import '../../services/platform/platform_services.dart';
+import '../../theme/cobalt_theme.dart';
+import '../../theme/cobalt_tokens.dart';
+import '../../widgets/cobalt_card.dart';
+import '../../widgets/cobalt_progress_bar.dart';
+import '../../widgets/cobalt_segmented.dart';
+import '../../widgets/cobalt_toast.dart';
+import '../reports/forecast_provider.dart';
+import '../settings/settings_notifier.dart';
 import 'clock_notifier.dart';
-import 'widgets/shift_target_dialog.dart';
-import '../history/recent_shifts_view.dart';
-import 'widgets/current_tracker_card.dart';
-import 'widgets/mobile_clock_dashboard.dart';
+import 'sheets/switch_location_sheet.dart';
+import 'sheets/target_picker_sheet.dart';
+import 'target_snap.dart';
 
+/// Primary Clock tab mirroring the Cobalt mockup 1:1.
 class ClockScreen extends ConsumerStatefulWidget {
-  final bool enableAnimations;
-
-  const ClockScreen({
-    super.key,
-    this.enableAnimations = true,
-  });
+  const ClockScreen({super.key});
 
   @override
   ConsumerState<ClockScreen> createState() => _ClockScreenState();
 }
 
-class _ClockScreenState extends ConsumerState<ClockScreen>
-    with WidgetsBindingObserver {
-  Timer? _gracePeriodTicker;
-  Timer? _liveSyncTimer;
-  bool _isUpdatingTarget = false;
-  bool _isRefreshingTargetReached = false;
-  bool _isDesktopShiftsExpanded = false;
-  String? _lastReminderSignature;
+class _ClockScreenState extends ConsumerState<ClockScreen> {
+  Timer? _ticker;
+  String _selectedLoc = 'remote';
+  int _selectedTargetMins = 450;
   String? _lastLiveUpdateSignature;
+  String? _lastReminderSignature;
   Future<void> _reminderSyncQueue = Future<void>.value();
 
   Future<void> _enqueueReminderOp(Future<void> Function() op) {
@@ -47,9 +42,19 @@ class _ClockScreenState extends ConsumerState<ClockScreen>
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    _configureLiveSyncTimer();
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
     _initLiveUpdates();
+    Future.microtask(() {
+      if (!mounted) return;
+      final planner = ref.read(forecastPlannerProvider);
+      if (planner.forecast == null && !planner.isLoading) {
+        ref
+            .read(forecastPlannerProvider.notifier)
+            .loadMonth(CobaltFormat.monthKey(DateTime.now()));
+      }
+    });
   }
 
   void _initLiveUpdates() {
@@ -63,6 +68,7 @@ class _ClockScreenState extends ConsumerState<ClockScreen>
     final initialStatus = ref.read(currentStatusProvider).value;
     if (initialStatus != null) {
       _syncLiveUpdateIfNeeded(initialStatus);
+      _syncReminderIfNeeded(initialStatus);
     }
   }
 
@@ -70,7 +76,10 @@ class _ClockScreenState extends ConsumerState<ClockScreen>
     if (!mounted) return;
     switch (actionId) {
       case liveUpdateActionAdd30m:
-        unawaited(_applyTargetUpdate(deltaMinutes: 30));
+        final currentStatus = ref.read(currentStatusProvider).value;
+        if (currentStatus != null) {
+          unawaited(_adjustTarget(currentStatus, 30));
+        }
         break;
       case liveUpdateActionDetails:
         final currentStatus = ref.read(currentStatusProvider).value;
@@ -108,562 +117,6 @@ class _ClockScreenState extends ConsumerState<ClockScreen>
     if (_lastLiveUpdateSignature == sig) return;
     _lastLiveUpdateSignature = sig;
     unawaited(ref.read(liveUpdateServiceProvider).syncStatus(status));
-  }
-
-  void _configureLiveSyncTimer() {
-    _liveSyncTimer?.cancel();
-    _liveSyncTimer = null;
-    if (widget.enableAnimations) {
-      _liveSyncTimer = Timer.periodic(const Duration(seconds: 60), (_) {
-        if (!mounted) return;
-        unawaited(ref.read(currentStatusProvider.notifier).syncLiveStatus());
-      });
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant ClockScreen oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.enableAnimations != oldWidget.enableAnimations) {
-      _configureLiveSyncTimer();
-    }
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _gracePeriodTicker?.cancel();
-    _liveSyncTimer?.cancel();
-    super.dispose();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      ref.read(currentStatusProvider.notifier).refreshStatus();
-    }
-  }
-
-  void _syncGracePeriodTicker(WorkStatus? status) {
-    final hasGraceEvent = status?.latestEvent?.isWithinGracePeriod() ?? false;
-    if (hasGraceEvent) {
-      if (_gracePeriodTicker == null || !_gracePeriodTicker!.isActive) {
-        _gracePeriodTicker = Timer.periodic(const Duration(seconds: 1), (_) {
-          if (!mounted) return;
-          final stillWithin = ref.read(currentStatusProvider).value?.latestEvent?.isWithinGracePeriod() ?? false;
-          setState(() {});
-          if (!stillWithin) {
-            _gracePeriodTicker?.cancel();
-            _gracePeriodTicker = null;
-          }
-        });
-      }
-    } else {
-      _gracePeriodTicker?.cancel();
-      _gracePeriodTicker = null;
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final statusAsync = ref.watch(currentStatusProvider);
-    final isLoading = statusAsync.isLoading;
-    final environment =
-        ref.watch(settingsProvider).value?.environment ?? 'production';
-    _syncGracePeriodTicker(statusAsync.value);
-
-    ref.listen<AsyncValue<WorkStatus>>(currentStatusProvider, (previous, next) {
-      if (next.hasError && !next.isLoading) {
-        final error = next.error;
-        final message = (error is ApiException)
-            ? '${error.message} (${error.code})'
-            : error.toString();
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(message),
-            backgroundColor: Colors.redAccent,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      } else if (next.hasValue && !next.isLoading) {
-        _syncReminderIfNeeded(next.value!);
-        _syncLiveUpdateIfNeeded(next.value!);
-      }
-    });
-
-    ref.listen<AsyncValue<AppSettings>>(settingsProvider, (_, next) {
-      final status = ref.read(currentStatusProvider).value;
-      if (next.hasValue && status != null) {
-        _syncReminderIfNeeded(status);
-      }
-    });
-
-    final isDesktop = MediaQuery.sizeOf(context).width >= 900;
-
-    return Scaffold(
-      appBar: isDesktop
-          ? _buildDesktopAppBar(context, isLoading, environment)
-          : _buildMobileAppBar(context, isLoading, environment),
-      body: RefreshIndicator(
-        onRefresh: () =>
-            ref.read(currentStatusProvider.notifier).refreshStatus(),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final useDesktop = constraints.maxWidth >= 900;
-            final showContent = statusAsync.hasValue;
-
-            if (useDesktop) {
-              return showContent
-                  ? _buildDesktopLayout(
-                      context, statusAsync.value!, isLoading)
-                  : statusAsync.when(
-                      data: (status) => _buildDesktopLayout(
-                          context, status, isLoading),
-                      loading: () => const Center(
-                        child: CircularProgressIndicator(),
-                      ),
-                      error: (err, stack) =>
-                          _buildErrorContent(context, err, isLoading),
-                    );
-            }
-
-            if (showContent) {
-              return _buildMobileDashboard(
-                  context, statusAsync.value!, isLoading);
-            }
-
-            return SingleChildScrollView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                child: statusAsync.when(
-                  data: (status) =>
-                      _buildMobileDashboard(context, status, isLoading),
-                  loading: () => const Center(
-                    child: CircularProgressIndicator(),
-                  ),
-                  error: (err, stack) => Padding(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 24.0, vertical: 32.0),
-                    child: _buildErrorContent(context, err, isLoading),
-                  ),
-                ),
-              ),
-            );
-          },
-        ),
-      ),
-    );
-  }
-
-  Widget? _buildEnvBadge(String environment) {
-    if (environment == 'demo') {
-      return const Text(
-        'DEMO',
-        key: Key('env_badge_demo'),
-        style: TextStyle(
-          fontSize: 10,
-          fontWeight: FontWeight.w700,
-          color: Color(0xFF38BDF8),
-          letterSpacing: 1.0,
-        ),
-      );
-    }
-    return null;
-  }
-
-  PreferredSizeWidget _buildDesktopAppBar(
-    BuildContext context,
-    bool isLoading,
-    String environment,
-  ) {
-    final badge = _buildEnvBadge(environment);
-    return AppBar(
-      leading: IconButton(
-        icon: const Icon(Icons.assessment_outlined),
-        tooltip: 'Reports',
-        onPressed: () {
-          Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const ReportsScreen()),
-          );
-        },
-      ),
-      title: badge != null
-          ? Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text(
-                  'Billable',
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-                ),
-                badge,
-              ],
-            )
-          : const Text(
-              'Billable',
-              overflow: TextOverflow.ellipsis,
-            ),
-      centerTitle: true,
-      actions: [
-        IconButton(
-          icon: const Icon(Icons.refresh),
-          tooltip: 'Refresh Status',
-          onPressed: isLoading
-              ? null
-              : () =>
-                  ref.read(currentStatusProvider.notifier).refreshStatus(),
-        ),
-        IconButton(
-          icon: const Icon(Icons.settings),
-          tooltip: 'Server Settings',
-          onPressed: () => SettingsDialog.show(context),
-        ),
-      ],
-    );
-  }
-
-  PreferredSizeWidget _buildMobileAppBar(
-    BuildContext context,
-    bool isLoading,
-    String environment,
-  ) {
-    final badge = _buildEnvBadge(environment);
-    return AppBar(
-      backgroundColor: const Color(0xFF0F172A),
-      surfaceTintColor: Colors.transparent,
-      scrolledUnderElevation: 0,
-      titleSpacing: 16,
-      centerTitle: false,
-      title: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Text(
-            'Billable',
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.w800,
-              letterSpacing: -0.3,
-              color: Color(0xFFF8FAFC),
-            ),
-          ),
-          if (badge != null) ...[
-            const SizedBox(width: 8),
-            badge,
-          ],
-        ],
-      ),
-      actions: [
-        IconButton(
-          icon: const Icon(Icons.refresh, size: 22),
-          color: const Color(0xFFCBD5E1),
-          tooltip: 'Refresh Status',
-          onPressed: isLoading
-              ? null
-              : () =>
-                  ref.read(currentStatusProvider.notifier).refreshStatus(),
-        ),
-        IconButton(
-          icon: const Icon(Icons.settings_outlined, size: 22),
-          color: const Color(0xFFCBD5E1),
-          tooltip: 'Server Settings',
-          onPressed: () => SettingsDialog.show(context),
-        ),
-        const SizedBox(width: 4),
-      ],
-      bottom: const PreferredSize(
-        preferredSize: Size.fromHeight(1),
-        child: Divider(height: 1, thickness: 1, color: Color(0xFF1E293B)),
-      ),
-    );
-  }
-
-  Widget _buildMobileDashboard(
-    BuildContext context,
-    WorkStatus status,
-    bool isLoading,
-  ) {
-    final recentShifts = ref.watch(shiftsProvider).value;
-
-    return MobileClockDashboard(
-      status: status,
-      isLoading: isLoading,
-      enableAnimations: widget.enableAnimations,
-      isAdjustingTarget: _isUpdatingTarget,
-      recentShifts: recentShifts,
-      onOpenReports: () {
-        Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => const ReportsScreen()),
-        );
-      },
-      onViewHistory: () => RecentShiftsSheet.show(context),
-      onAdjustTargetDelta: (delta) =>
-          _applyTargetUpdate(deltaMinutes: delta),
-      onOpenCustomTarget: () => _openCustomTargetDialog(status),
-      onTargetReached: _handleTargetReached,
-      onClockIn: _handleClockIn,
-      onClockOut: _handleClockOut,
-      onUndo: (event) => _showUndoConfirmationDialog(context, event),
-    );
-  }
-
-  Widget _buildDesktopLayout(
-      BuildContext context, WorkStatus status, bool isLoading) {
-    final shiftsAsync = ref.watch(shiftsProvider);
-    final shiftCount = shiftsAsync.value?.length;
-    const activeEmerald = Color(0xFF10B981);
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        return SingleChildScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 32.0),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              minHeight:
-                  (constraints.maxHeight - 64.0).clamp(0.0, double.infinity),
-            ),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 760),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    CurrentTrackerCard(
-                      status: status,
-                      isLoading: isLoading,
-                      enableAnimations: widget.enableAnimations,
-                      isAdjustingTarget: _isUpdatingTarget,
-                      onAdjustTargetDelta: (delta) =>
-                          _applyTargetUpdate(deltaMinutes: delta),
-                      onOpenCustomTarget: () => _openCustomTargetDialog(status),
-                      onTargetReached: _handleTargetReached,
-                      onClockIn: _handleClockIn,
-                      onClockOut: _handleClockOut,
-                      onUndo: (event) =>
-                          _showUndoConfirmationDialog(context, event),
-                      onViewHistory: () => RecentShiftsSheet.show(context),
-                    ),
-                    const SizedBox(height: 24),
-                    Container(
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF1E293B),
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: const Color(0xFF334155),
-                          width: 1.0,
-                        ),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Material(
-                            color: Colors.transparent,
-                            child: InkWell(
-                              key: const Key('desktop_recent_shifts_toggle'),
-                              borderRadius: BorderRadius.vertical(
-                                top: const Radius.circular(16),
-                                bottom: _isDesktopShiftsExpanded
-                                    ? Radius.zero
-                                    : const Radius.circular(16),
-                              ),
-                              onTap: () => setState(() {
-                                _isDesktopShiftsExpanded =
-                                    !_isDesktopShiftsExpanded;
-                              }),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 20,
-                                  vertical: 16,
-                                ),
-                                child: SizedBox(
-                                  height: 24,
-                                  child: Row(
-                                    children: [
-                                      const Icon(
-                                        Icons.history,
-                                        color: activeEmerald,
-                                        size: 20,
-                                      ),
-                                      const SizedBox(width: 12),
-                                      const Text(
-                                        'Recent Shifts',
-                                        style: TextStyle(
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.w700,
-                                          color: Color(0xFFF8FAFC),
-                                        ),
-                                      ),
-                                      if (shiftCount != null) ...[
-                                        const SizedBox(width: 12),
-                                        Text(
-                                          '$shiftCount ${shiftCount == 1 ? 'shift' : 'shifts'}',
-                                          style: const TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w500,
-                                            color: Color(0xFF94A3B8),
-                                          ),
-                                        ),
-                                      ],
-                                      const Spacer(),
-                                      if (_isDesktopShiftsExpanded)
-                                        IconButton(
-                                          icon: const Icon(Icons.refresh, size: 20),
-                                          tooltip: 'Refresh History',
-                                          color: const Color(0xFF94A3B8),
-                                          padding: EdgeInsets.zero,
-                                          constraints: const BoxConstraints(
-                                            minWidth: 32,
-                                            minHeight: 24,
-                                          ),
-                                          onPressed: () => ref
-                                              .read(shiftsProvider.notifier)
-                                              .refresh(),
-                                        ),
-                                      Icon(
-                                        _isDesktopShiftsExpanded
-                                            ? Icons.keyboard_arrow_up
-                                            : Icons.keyboard_arrow_down,
-                                        color: const Color(0xFF94A3B8),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                          if (_isDesktopShiftsExpanded) ...[
-                            const Divider(color: Color(0xFF334155), height: 1),
-                            ConstrainedBox(
-                              constraints: const BoxConstraints(maxHeight: 420),
-                              child: const RecentShiftsView(
-                                showHeader: false,
-                                showDragHandle: false,
-                                shrinkWrap: false,
-                                padding: EdgeInsets.all(16),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  void _triggerHapticIfEnabled() {
-    final haptics =
-        ref.read(settingsProvider).value?.vibrationsEnabled ?? true;
-    if (haptics) {
-      ref.read(hapticServiceProvider).vibrate();
-    }
-  }
-
-  Future<void> _handleClockIn({
-    int? offsetMinutes,
-    Duration? plannedDuration,
-    String location = 'remote',
-  }) async {
-    _triggerHapticIfEnabled();
-    await ref.read(currentStatusProvider.notifier).clockIn(
-          offsetMinutes: offsetMinutes,
-          location: location,
-          targetMinutes: plannedDuration?.inMinutes,
-        );
-  }
-
-  Future<void> _handleClockOut({int? offsetMinutes}) async {
-    _triggerHapticIfEnabled();
-    _lastReminderSignature = null;
-    _lastLiveUpdateSignature = null;
-    await _enqueueReminderOp(
-      () async {
-        final notifications = ref.read(notificationServiceProvider);
-        await notifications.cancelShiftReminder();
-        await notifications.cancelTargetNotification();
-      },
-    );
-    await ref.read(currentStatusProvider.notifier).clockOut(
-          offsetMinutes: offsetMinutes,
-        );
-    final statusAsync = ref.read(currentStatusProvider);
-    if (!statusAsync.hasError) {
-      unawaited(ref.read(liveUpdateServiceProvider).endActiveShift());
-      ref.read(shiftsProvider.notifier).refresh();
-    }
-  }
-
-  Future<void> _applyTargetUpdate({
-    int? deltaMinutes,
-    int? targetMinutes,
-    bool clearTarget = false,
-  }) async {
-    if (!mounted || _isUpdatingTarget) return;
-    _triggerHapticIfEnabled();
-    setState(() => _isUpdatingTarget = true);
-    try {
-      await ref.read(currentStatusProvider.notifier).updateShiftTarget(
-            deltaMinutes: deltaMinutes,
-            targetMinutes: targetMinutes,
-            clearTarget: clearTarget,
-          );
-    } catch (e) {
-      if (e is ApiException &&
-          (e.statusCode == 409 ||
-              e.code == 'NOT_CLOCKED_IN' ||
-              e.code == 'STATE_CONFLICT')) {
-        unawaited(ref.read(currentStatusProvider.notifier).refreshStatus());
-      }
-      if (mounted) {
-        final message = (e is ApiException)
-            ? '${e.message} (${e.code})'
-            : 'Failed to update target: $e';
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(message),
-            backgroundColor: Colors.redAccent,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _isUpdatingTarget = false);
-      }
-    }
-  }
-
-  Future<void> _openCustomTargetDialog(WorkStatus status) async {
-    if (status.activeSince == null) return;
-    final result = await ShiftTargetDialog.show(
-      context,
-      activeSince: status.activeSince!,
-      currentTargetUtc: status.targetClockOutUtc,
-    );
-    if (result == null || !mounted) return;
-    await _applyTargetUpdate(
-      targetMinutes: result.targetMinutes,
-      clearTarget: result.clearTarget,
-    );
-  }
-
-  Future<void> _handleTargetReached() async {
-    if (!mounted || _isRefreshingTargetReached) return;
-    _isRefreshingTargetReached = true;
-    try {
-      await ref.read(currentStatusProvider.notifier).refreshStatus();
-    } finally {
-      _isRefreshingTargetReached = false;
-    }
   }
 
   void _syncReminderIfNeeded(WorkStatus status) {
@@ -709,165 +162,1041 @@ class _ClockScreenState extends ConsumerState<ClockScreen>
     }
   }
 
-  Future<void> _showUndoConfirmationDialog(
-    BuildContext context,
-    LatestEventSummary event,
-  ) async {
-    final eventTypeLabel =
-        event.eventType == 'clock_in' ? 'Clock In' : 'Clock Out';
-    final timeStr =
-        DateFormat('HH:mm').format(event.occurredAtUtc.toLocal());
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    super.dispose();
+  }
 
-    final messenger = ScaffoldMessenger.of(context);
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1E293B),
-        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: const BorderSide(color: Color(0xFF334155), width: 1.2),
-        ),
-        title: const Row(
-          children: [
-            Icon(Icons.undo, color: Color(0xFFFBBF24)),
-            SizedBox(width: 8),
-            Text('Revert Action'),
-          ],
-        ),
-        content: Text(
-          'Revert $eventTypeLabel recorded at $timeStr?',
-          style: const TextStyle(color: Color(0xFFE2E8F0)),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFFF59E0B),
-              foregroundColor: Colors.black,
-              textStyle: const TextStyle(fontWeight: FontWeight.w700),
-            ),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Confirm Undo'),
-          ),
-        ],
-      ),
-    );
+  Future<void> _vibrate() async {
+    try {
+      await ref.read(hapticServiceProvider).vibrate();
+    } catch (_) {}
+  }
 
-    if (confirmed == true && mounted) {
-      _triggerHapticIfEnabled();
-      try {
-        await ref.read(currentStatusProvider.notifier).undo(event.id);
-        final statusAfterUndo = ref.read(currentStatusProvider);
-        if (statusAfterUndo.hasError) {
-          return;
-        }
-        _lastReminderSignature = null;
-        if (statusAfterUndo.value != null) {
-          _syncReminderIfNeeded(statusAfterUndo.value!);
-        } else {
-          await _enqueueReminderOp(
-            () => ref.read(notificationServiceProvider).cancelShiftReminder(),
-          );
-        }
-        if (mounted) {
-          messenger.showSnackBar(
-            SnackBar(
-              content: Text('Reverted $eventTypeLabel'),
-              backgroundColor: const Color(0xFF0F766E),
-            ),
-          );
-        }
-      } catch (e) {
-        if (mounted) {
-          messenger.showSnackBar(
-            SnackBar(
-              content: Text('Undo failed: $e'),
-              backgroundColor: Colors.red,
-            ),
-          );
-        }
+  Future<void> _adjustTarget(WorkStatus status, int delta) async {
+    await _vibrate();
+    final currentMins = status.targetDuration?.inMinutes ?? 450;
+    final nextMins = (currentMins + delta).clamp(30, 720);
+    try {
+      await ref
+          .read(currentStatusProvider.notifier)
+          .updateShiftTarget(targetMinutes: nextMins);
+      if (mounted) {
+        showCobaltToast(
+          context,
+          'Target updated: ${CobaltFormat.formatHoursMinutes(nextMins)}',
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        showCobaltToast(
+          context,
+          'Failed to update target',
+          dotColor: CobaltColors.danger,
+        );
       }
     }
   }
 
-  Widget _buildErrorContent(
-      BuildContext context, Object error, bool isLoading) {
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 520),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            const Icon(Icons.error_outline, size: 64, color: Colors.amber),
-            const SizedBox(height: 16),
-            Text(
-              'Connection or Server Error',
-              style: Theme.of(context).textTheme.titleLarge,
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              error.toString(),
-              textAlign: TextAlign.center,
-              style: Theme.of(context)
-                  .textTheme
-                  .bodyMedium
-                  ?.copyWith(color: const Color(0xFF94A3B8)),
-            ),
-            const SizedBox(height: 24),
-            Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              alignment: WrapAlignment.center,
-              crossAxisAlignment: WrapCrossAlignment.center,
+  Future<void> _openTargetPicker(WorkStatus status) async {
+    final startLocal = status.activeSince?.toLocal() ?? DateTime.now();
+    final initialMins = status.targetDuration?.inMinutes ?? 450;
+    await TargetPickerSheet.show(
+      context,
+      shiftStartLocal: startLocal,
+      initialTargetMinutes: initialMins,
+      onApplyTarget: (targetMinutes) async {
+        await _vibrate();
+        await ref
+            .read(currentStatusProvider.notifier)
+            .updateShiftTarget(targetMinutes: targetMinutes);
+        if (mounted) {
+          showCobaltToast(
+            context,
+            'Target set to ${CobaltFormat.formatHoursMinutes(targetMinutes)}',
+            dotColor: CobaltColors.planned,
+          );
+        }
+      },
+    );
+  }
+
+  Future<void> _openSwitchSheet(WorkStatus status) async {
+    final currentLoc = status.activeLocation ?? 'remote';
+    final startLocal = status.activeSince?.toLocal() ?? DateTime.now();
+    final targetMins = status.targetDuration?.inMinutes ?? 450;
+
+    await SwitchLocationSheet.show(
+      context,
+      currentLocation: currentLoc,
+      shiftStartLocal: startLocal,
+      targetMinutes: targetMins,
+      onConfirm: (newLoc, commuteMins) async {
+        await _vibrate();
+        await ref.read(currentStatusProvider.notifier).switchLocation(
+              newLocation: newLoc,
+              commuteMinutes: commuteMins,
+            );
+        if (mounted) {
+          final label = CobaltFormat.locationLabel(newLoc);
+          final breakTxt = commuteMins > 0 ? ' (${commuteMins}m break)' : '';
+          showCobaltToast(
+            context,
+            'Switched to $label$breakTxt',
+            dotColor:
+                newLoc == 'in-office' ? CobaltColors.office : CobaltColors.remote,
+          );
+        }
+      },
+    );
+  }
+
+  Future<void> _handleClockIn() async {
+    await _vibrate();
+    await ref.read(currentStatusProvider.notifier).clockIn(
+          location: _selectedLoc,
+          targetMinutes: _selectedTargetMins,
+        );
+    if (mounted) {
+      showCobaltToast(
+        context,
+        'Clocked in (${CobaltFormat.locationLabel(_selectedLoc)})',
+        dotColor: _selectedLoc == 'in-office'
+            ? CobaltColors.office
+            : CobaltColors.remote,
+      );
+    }
+  }
+
+  Future<void> _handleClockOut() async {
+    await _vibrate();
+    await ref.read(currentStatusProvider.notifier).clockOut();
+    if (mounted) {
+      showCobaltToast(
+        context,
+        'Shift recorded & synced',
+        dotColor: CobaltColors.danger,
+      );
+    }
+  }
+
+  Future<void> _handleUndo(LatestEventSummary latest) async {
+    await _vibrate();
+    await ref.read(currentStatusProvider.notifier).undo(latest.id);
+    if (mounted) {
+      showCobaltToast(
+        context,
+        'Clock-in undone',
+        dotColor: CobaltColors.office,
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen<AsyncValue<WorkStatus>>(currentStatusProvider, (_, next) {
+      if (next.hasValue && !next.isLoading) {
+        final s = next.value!;
+        _syncLiveUpdateIfNeeded(s);
+        _syncReminderIfNeeded(s);
+      }
+    });
+    ref.listen<AsyncValue<AppSettings>>(settingsProvider, (prev, next) {
+      final prevMins = prev?.value?.shiftReminderMinutes;
+      final nextMins = next.value?.shiftReminderMinutes;
+      if (prevMins != nextMins) {
+        final s = ref.read(currentStatusProvider).value;
+        if (s != null) _syncReminderIfNeeded(s);
+      }
+    });
+
+    final statusAsync = ref.watch(currentStatusProvider);
+    final planner = ref.watch(forecastPlannerProvider);
+
+    return statusAsync.when(
+      loading: () => const Center(
+        child: CircularProgressIndicator(color: CobaltColors.planned),
+      ),
+      error: (err, _) => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: CobaltCard(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                ElevatedButton.icon(
-                  onPressed: isLoading
-                      ? null
-                      : () =>
-                          ref.read(currentStatusProvider.notifier).refreshStatus(),
-                  icon: const Icon(Icons.refresh),
-                  label: const Text('Retry'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF10B981),
-                    foregroundColor: Colors.black,
-                    textStyle: const TextStyle(fontWeight: FontWeight.w700),
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                const Icon(
+                  Icons.cloud_off_rounded,
+                  color: CobaltColors.dangerSoft,
+                  size: 28,
+                ),
+                const SizedBox(height: 10),
+                const Text(
+                  'Unable to reach server',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: CobaltColors.textPrimary,
                   ),
                 ),
-                OutlinedButton.icon(
-                  onPressed: () => SettingsDialog.show(context),
-                  icon: const Icon(Icons.settings),
-                  label: const Text('Configure Server'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFF38BDF8),
-                    side: const BorderSide(color: Color(0xFF38BDF8)),
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                const SizedBox(height: 6),
+                Text(
+                  '$err',
+                  textAlign: TextAlign.center,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: CobaltColors.textMuted,
                   ),
                 ),
-                TextButton.icon(
-                  key: const Key('try_demo_mode_button'),
-                  onPressed: () async {
-                    await ref.read(settingsProvider.notifier).enterDemoMode();
-                    ref.invalidate(currentStatusProvider);
-                    ref.invalidate(shiftsProvider);
-                  },
-                  icon: const Icon(Icons.play_circle_outline),
-                  label: const Text('Try Demo Mode'),
-                  style: TextButton.styleFrom(
-                    foregroundColor: const Color(0xFF34D399),
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                const SizedBox(height: 14),
+                FilledButton(
+                  onPressed: () =>
+                      ref.read(currentStatusProvider.notifier).refreshStatus(),
+                  child: const Text('Retry'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      data: (status) {
+        final now = DateTime.now();
+        final isIn = status.isClockedIn;
+        final isOffice = status.activeLocation == 'in-office';
+
+        final elapsedSeconds = isIn
+            ? (status.activeSince != null
+                ? now
+                    .difference(status.activeSince!.toLocal())
+                    .inSeconds
+                    .clamp(0, 86400 * 2)
+                : (status.elapsedSeconds ?? 0))
+            : 0;
+
+        final targetMins = status.targetDuration?.inMinutes ?? 450;
+        final elapsedMins = elapsedSeconds ~/ 60;
+        final startLocal = status.activeSince?.toLocal() ?? now;
+        final endLocal = status.targetClockOutUtc?.toLocal() ??
+            startLocal.add(Duration(minutes: targetMins));
+        final shiftPct =
+            targetMins > 0 ? (elapsedMins / targetMins).clamp(0.0, 1.0) : 0.0;
+        final isOvertime = isIn && elapsedMins > targetMins;
+
+        final latest = status.latestEvent;
+        final canUndo = isIn &&
+            latest != null &&
+            latest.eventType == 'clock_in' &&
+            latest.isWithinGracePeriod(now: now);
+        final undoSecsLeft = canUndo
+            ? (300 - now.toUtc().difference(latest.createdAtUtc.toUtc()).inSeconds)
+                .clamp(0, 300)
+            : 0;
+
+        return RefreshIndicator(
+          color: CobaltColors.planned,
+          backgroundColor: CobaltColors.surface,
+          onRefresh: () async {
+            await ref.read(currentStatusProvider.notifier).refreshStatus();
+          },
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+            children: [
+              _HeroClockCard(
+                status: status,
+                isIn: isIn,
+                isOffice: isOffice,
+                isOvertime: isOvertime,
+                elapsedSeconds: elapsedSeconds,
+                targetMinutes: targetMins,
+                elapsedMinutes: elapsedMins,
+                shiftProgress: shiftPct,
+                startLocal: startLocal,
+                endLocal: endLocal,
+                selectedLoc: _selectedLoc,
+                selectedTargetMins: _selectedTargetMins,
+                onSelectLoc: (loc) => setState(() => _selectedLoc = loc),
+                onSelectTarget: (mins) =>
+                    setState(() => _selectedTargetMins = mins),
+                onSwitchTap: () => _openSwitchSheet(status),
+                onAdjustTarget: (delta) => _adjustTarget(status, delta),
+                onOpenTargetPicker: () => _openTargetPicker(status),
+                onSnapStandby: () {
+                  final opts = computeClockSnapOptions(
+                    shiftStartLocal: now,
+                    nowLocal: now,
+                  );
+                  if (opts.isNotEmpty) {
+                    setState(() => _selectedTargetMins = opts.first.targetMinutes);
+                    showCobaltToast(
+                      context,
+                      'Snapped to ${CobaltFormat.formatHoursMinutes(opts.first.targetMinutes)}',
+                      dotColor: CobaltColors.planned,
+                    );
+                  }
+                },
+              ),
+              const SizedBox(height: 14),
+              _MonthlyProgressCard(
+                status: status,
+                forecast: planner.forecast,
+              ),
+              const SizedBox(height: 18),
+              if (isIn) ...[
+                _PrimaryClockButton(
+                  label: 'Clock Out',
+                  backgroundColor: CobaltColors.danger,
+                  foregroundColor: Colors.white,
+                  isStop: true,
+                  onPressed: _handleClockOut,
+                ),
+                if (canUndo && undoSecsLeft > 0) ...[
+                  const SizedBox(height: 12),
+                  Center(
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(CobaltRadii.pill),
+                      onTap: () => _handleUndo(latest),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: CobaltColors.office.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(CobaltRadii.pill),
+                          border: Border.all(
+                            color: CobaltColors.office.withValues(alpha: 0.30),
+                          ),
+                        ),
+                        child: Text(
+                          '↺ Undo Clock In · ${CobaltFormat.formatCountdown(undoSecsLeft)}',
+                          style: CobaltText.mono(
+                            size: 11,
+                            weight: FontWeight.w500,
+                            color: CobaltColors.officeSoft,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ] else
+                _PrimaryClockButton(
+                  label:
+                      'Clock In · ${CobaltFormat.locationLabel(_selectedLoc)}',
+                  backgroundColor: _selectedLoc == 'in-office'
+                      ? CobaltColors.office
+                      : CobaltColors.remote,
+                  foregroundColor: CobaltColors.canvas,
+                  isStop: false,
+                  onPressed: _handleClockIn,
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _HeroClockCard extends StatelessWidget {
+  final WorkStatus status;
+  final bool isIn;
+  final bool isOffice;
+  final bool isOvertime;
+  final int elapsedSeconds;
+  final int targetMinutes;
+  final int elapsedMinutes;
+  final double shiftProgress;
+  final DateTime startLocal;
+  final DateTime endLocal;
+  final String selectedLoc;
+  final int selectedTargetMins;
+  final ValueChanged<String> onSelectLoc;
+  final ValueChanged<int> onSelectTarget;
+  final VoidCallback onSwitchTap;
+  final ValueChanged<int> onAdjustTarget;
+  final VoidCallback onOpenTargetPicker;
+  final VoidCallback onSnapStandby;
+
+  const _HeroClockCard({
+    required this.status,
+    required this.isIn,
+    required this.isOffice,
+    required this.isOvertime,
+    required this.elapsedSeconds,
+    required this.targetMinutes,
+    required this.elapsedMinutes,
+    required this.shiftProgress,
+    required this.startLocal,
+    required this.endLocal,
+    required this.selectedLoc,
+    required this.selectedTargetMins,
+    required this.onSelectLoc,
+    required this.onSelectTarget,
+    required this.onSwitchTap,
+    required this.onAdjustTarget,
+    required this.onOpenTargetPicker,
+    required this.onSnapStandby,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = isOffice ? CobaltColors.office : CobaltColors.remote;
+    final hms = CobaltFormat.splitHMS(elapsedSeconds);
+    final remainingText = isOvertime
+        ? 'Overtime +${CobaltFormat.formatHoursMinutes(elapsedMinutes - targetMinutes)}'
+        : '${CobaltFormat.formatHoursMinutes(targetMinutes - elapsedMinutes)} left';
+
+    return CobaltCard(
+      padding: const EdgeInsets.all(CobaltSpacing.hero),
+      radius: CobaltRadii.hero,
+      color: CobaltColors.surface.withValues(alpha: 0.54),
+      child: Column(
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Flexible(
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: isIn
+                        ? accent.withValues(alpha: 0.12)
+                        : CobaltColors.elevated.withValues(alpha: 0.8),
+                    borderRadius: BorderRadius.circular(CobaltRadii.pill),
+                    border: Border.all(
+                      color: isIn
+                          ? accent.withValues(alpha: 0.30)
+                          : Colors.transparent,
+                    ),
+                  ),
+                  child: Text(
+                    isIn
+                        ? 'ACTIVE · ${isOffice ? 'OFFICE' : 'REMOTE'}'
+                        : 'STANDBY',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: CobaltText.mono(
+                      size: 11,
+                      weight: FontWeight.w600,
+                      letterSpacing: 0.6,
+                      color: isIn ? accent : CobaltColors.textSecondary,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              if (isIn)
+                Flexible(
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(CobaltRadii.sm),
+                    onTap: onSwitchTap,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: CobaltColors.elevated.withValues(alpha: 0.78),
+                        borderRadius: BorderRadius.circular(CobaltRadii.sm),
+                        border: Border.all(color: CobaltColors.hairline),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.swap_horiz_rounded,
+                            size: 14,
+                            color: CobaltColors.textSecondary,
+                          ),
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              'Switch → ${isOffice ? 'Remote' : 'Office'}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w500,
+                                color: CobaltColors.textPrimary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                )
+              else
+                Text(
+                  CobaltFormat.formatShortDayDate(DateTime.now()),
+                  style: CobaltText.mono(
+                    size: 11,
+                    color: CobaltColors.textMuted,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 22),
+
+          // Live chronometer
+          Text.rich(
+            TextSpan(
+              text: isIn ? '${hms.h}:${hms.m}' : '00:00',
+              style: CobaltText.mono(
+                size: 46,
+                weight: FontWeight.w700,
+                height: 1.0,
+                letterSpacing: -1.5,
+                color: isIn
+                    ? CobaltColors.textPrimary
+                    : const Color(0xFF52525B),
+              ),
+              children: [
+                TextSpan(
+                  text: isIn ? ':${hms.s}' : ':00',
+                  style: CobaltText.mono(
+                    size: 46,
+                    weight: FontWeight.w500,
+                    height: 1.0,
+                    letterSpacing: -1.5,
+                    color: isIn
+                        ? CobaltColors.textDim
+                        : const Color(0xFF3F3F46),
                   ),
                 ),
               ],
+            ),
+          ),
+          // Show start/target metadata only while clocked in (no "Ready to log" on Standby)
+          if (isIn) ...[
+            const SizedBox(height: 10),
+            Text(
+              'Started ${CobaltFormat.formatTime(startLocal)} · Target ${CobaltFormat.formatHoursMinutes(targetMinutes)}',
+              style: CobaltText.mono(
+                size: 11,
+                color: CobaltColors.textSecondary.withValues(alpha: 0.8),
+              ),
+            ),
+          ],
+          const SizedBox(height: 20),
+
+          if (isIn) ...[
+            _ShiftProgressBar(
+              progress: shiftProgress,
+              fillColor: accent,
+            ),
+            const SizedBox(height: 6),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  CobaltFormat.formatTime(startLocal),
+                  style: CobaltText.mono(
+                    size: 11,
+                    color: CobaltColors.textMuted,
+                  ),
+                ),
+                Text(
+                  remainingText,
+                  style: CobaltText.mono(
+                    size: 11,
+                    color: isOvertime
+                        ? CobaltColors.officeSoft
+                        : CobaltColors.textPrimary,
+                  ),
+                ),
+                Text(
+                  CobaltFormat.formatTime(endLocal),
+                  style: CobaltText.mono(
+                    size: 11,
+                    color: CobaltColors.textMuted,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: _MiniActionButton(
+                    label: '-15m',
+                    onTap: () => onAdjustTarget(-15),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  flex: 2,
+                  child: _MiniActionButton(
+                    label: 'Ends ${CobaltFormat.formatTime(endLocal)}',
+                    emphasis: true,
+                    onTap: onOpenTargetPicker,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: _MiniActionButton(
+                    label: '+15m',
+                    onTap: () => onAdjustTarget(15),
+                  ),
+                ),
+              ],
+            ),
+          ] else ...[
+            CobaltSegmented<String>(
+              selected: selectedLoc,
+              onChanged: onSelectLoc,
+              backgroundColor: CobaltColors.elevated.withValues(alpha: 0.8),
+              options: const [
+                CobaltSegmentOption(
+                  value: 'remote',
+                  label: 'Remote',
+                  activeColor: CobaltColors.remote,
+                  activeTextColor: CobaltColors.remoteSoft,
+                ),
+                CobaltSegmentOption(
+                  value: 'in-office',
+                  label: 'Office',
+                  activeColor: CobaltColors.office,
+                  activeTextColor: CobaltColors.officeSoft,
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                for (final mins in [240, 360, 450, 480]) ...[
+                  if (mins != 240) const SizedBox(width: 6),
+                  Expanded(
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(CobaltRadii.sm),
+                      onTap: () => onSelectTarget(mins),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: selectedTargetMins == mins
+                              ? CobaltColors.textPrimary
+                              : CobaltColors.elevated.withValues(alpha: 0.8),
+                          borderRadius: BorderRadius.circular(CobaltRadii.sm),
+                          border: Border.all(
+                            color: selectedTargetMins == mins
+                                ? Colors.transparent
+                                : CobaltColors.hairline,
+                          ),
+                        ),
+                        child: Text(
+                          CobaltFormat.formatCompactHours(mins),
+                          style: CobaltText.mono(
+                            size: 11,
+                            weight: FontWeight.w600,
+                            color: selectedTargetMins == mins
+                                ? CobaltColors.canvas
+                                : CobaltColors.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(CobaltRadii.sm),
+                onTap: onSnapStandby,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: CobaltColors.planned.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(CobaltRadii.sm),
+                    border: Border.all(
+                      color: CobaltColors.planned.withValues(alpha: 0.30),
+                    ),
+                  ),
+                  child: Text(
+                    '⚡ Nearest :00 / :30 (${CobaltFormat.formatHoursMinutes(selectedTargetMins)})',
+                    style: CobaltText.mono(
+                      size: 11,
+                      weight: FontWeight.w500,
+                      color: CobaltColors.plannedSoft,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ShiftProgressBar extends StatelessWidget {
+  final double progress;
+  final Color fillColor;
+
+  const _ShiftProgressBar({
+    required this.progress,
+    required this.fillColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 8,
+      decoration: BoxDecoration(
+        color: CobaltColors.inset,
+        borderRadius: BorderRadius.circular(CobaltRadii.pill),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(CobaltRadii.pill),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            FractionallySizedBox(
+              alignment: Alignment.centerLeft,
+              widthFactor: progress.clamp(0.0, 1.0),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: fillColor,
+                  borderRadius: BorderRadius.circular(CobaltRadii.pill),
+                ),
+              ),
+            ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: List.generate(
+                7,
+                (_) => Container(
+                  width: 1,
+                  color: Colors.black.withValues(alpha: 0.38),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniActionButton extends StatelessWidget {
+  final String label;
+  final bool emphasis;
+  final VoidCallback onTap;
+
+  const _MiniActionButton({
+    required this.label,
+    required this.onTap,
+    this.emphasis = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(CobaltRadii.md),
+      onTap: onTap,
+      child: Container(
+        height: 44,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: CobaltColors.elevated.withValues(alpha: 0.78),
+          borderRadius: BorderRadius.circular(CobaltRadii.md),
+          border: Border.all(
+            color: emphasis
+                ? CobaltColors.hairlineStrong
+                : CobaltColors.hairline,
+          ),
+        ),
+        child: Text(
+          label,
+          style: CobaltText.mono(
+            size: 12,
+            weight: emphasis ? FontWeight.w600 : FontWeight.w500,
+            color: emphasis
+                ? CobaltColors.textPrimary
+                : CobaltColors.textSecondary,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MonthlyProgressCard extends StatelessWidget {
+  final WorkStatus status;
+  final ForecastResponse? forecast;
+
+  const _MonthlyProgressCard({
+    required this.status,
+    required this.forecast,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final monthTitle = CobaltFormat.formatShortMonthYear(now);
+    final goalMins = forecast?.summary.goalMinutes ??
+        (status.monthlyGoalHours * 60).round();
+    final recordedMins = forecast?.summary.recordedMinutes ??
+        (status.monthSeconds ~/ 60);
+    final plannedMins = forecast?.summary.plannedMinutes ?? 0;
+
+    final recPct =
+        goalMins > 0 ? (recordedMins / goalMins).clamp(0.0, 1.0) : 0.0;
+    final planPct =
+        goalMins > 0 ? (plannedMins / goalMins).clamp(0.0, 1.0 - recPct) : 0.0;
+    final monthElapsed = CobaltFormat.monthElapsedFraction(now);
+    final monthElapsedPct = (monthElapsed * 100).round();
+
+    String paceLabel = 'Behind Pace';
+    Color paceColor = CobaltColors.officeSoft;
+    if (recordedMins >= goalMins && goalMins > 0) {
+      paceLabel = 'Goal Met';
+      paceColor = CobaltColors.remoteSoft;
+    } else if (recPct >= monthElapsed - 0.03) {
+      paceLabel = 'On Track';
+      paceColor = CobaltColors.remoteSoft;
+    } else if (recordedMins + plannedMins >= goalMins && goalMins > 0) {
+      paceLabel = 'Covered by Plan';
+      paceColor = CobaltColors.planned;
+    }
+
+    final nextDay = forecast?.days.where((d) => d.minutes > 0).firstOrNull;
+    final nextLabel = nextDay != null
+        ? (() {
+            final dt = CobaltFormat.parseDateKey(nextDay.date);
+            final dayText =
+                dt != null ? CobaltFormat.formatShortDayDate(dt) : nextDay.date;
+            return '$dayText · ${CobaltFormat.formatHoursMinutes(nextDay.minutes)}';
+          })()
+        : (recordedMins >= goalMins ? 'Goal Met' : 'Not scheduled');
+
+    return CobaltCard(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'MONTHLY PROGRESS · ${monthTitle.toUpperCase()}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: CobaltText.eyebrow(),
+                    ),
+                    const SizedBox(height: 5),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.baseline,
+                      textBaseline: TextBaseline.alphabetic,
+                      children: [
+                        Text(
+                          CobaltFormat.formatHoursMinutes(recordedMins),
+                          style: CobaltText.mono(
+                            size: 20,
+                            weight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            '/ ${CobaltFormat.formatCompactHours(goalMins)}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: CobaltText.mono(
+                              size: 12,
+                              color: CobaltColors.textMuted,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                flex: 0,
+                child: Text(
+                  paceLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: CobaltText.mono(
+                    size: 11,
+                    weight: FontWeight.w600,
+                    color: paceColor,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          CobaltProgressBar(
+            completedFraction: recPct,
+            plannedFraction: planPct,
+            height: 12,
+          ),
+          const SizedBox(height: 8),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Flexible(
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: const BoxDecoration(
+                        color: CobaltColors.completedEnd,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      '${CobaltFormat.formatCompactHours(recordedMins)} done',
+                      style: CobaltText.mono(
+                        size: 11,
+                        color: CobaltColors.textSecondary,
+                      ),
+                    ),
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 6),
+                      child: Text(
+                        '·',
+                        style: TextStyle(color: CobaltColors.textDim),
+                      ),
+                    ),
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: CobaltColors.planned.withValues(alpha: 0.75),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                    Flexible(
+                      child: Text(
+                        '${CobaltFormat.formatCompactHours(plannedMins)} planned',
+                        overflow: TextOverflow.ellipsis,
+                        style: CobaltText.mono(
+                          size: 11,
+                          color: CobaltColors.plannedSoft,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                '$monthElapsedPct% of month',
+                style: CobaltText.mono(
+                  size: 11,
+                  color: CobaltColors.textMuted,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.only(top: 10),
+            decoration: const BoxDecoration(
+              border: Border(top: BorderSide(color: CobaltColors.hairlineSubtle)),
+            ),
+            child: Text.rich(
+              TextSpan(
+                text: 'Next: ',
+                style: const TextStyle(
+                  fontSize: 11,
+                  color: CobaltColors.textMuted,
+                ),
+                children: [
+                  TextSpan(
+                    text: nextLabel,
+                    style: const TextStyle(
+                      color: CobaltColors.textPrimary,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PrimaryClockButton extends StatelessWidget {
+  final String label;
+  final Color backgroundColor;
+  final Color foregroundColor;
+  final bool isStop;
+  final VoidCallback onPressed;
+
+  const _PrimaryClockButton({
+    required this.label,
+    required this.backgroundColor,
+    required this.foregroundColor,
+    required this.isStop,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: double.infinity,
+      height: 52,
+      child: FilledButton(
+        onPressed: onPressed,
+        style: FilledButton.styleFrom(
+          backgroundColor: backgroundColor,
+          foregroundColor: foregroundColor,
+          elevation: 6,
+          shadowColor: backgroundColor.withValues(alpha: 0.35),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(CobaltRadii.lg),
+          ),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (isStop)
+              Container(
+                width: 10,
+                height: 10,
+                decoration: BoxDecoration(
+                  color: foregroundColor,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              )
+            else
+              Icon(Icons.play_arrow_rounded, size: 20, color: foregroundColor),
+            const SizedBox(width: 8),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: foregroundColor,
+              ),
             ),
           ],
         ),
